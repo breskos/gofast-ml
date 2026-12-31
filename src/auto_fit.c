@@ -1,37 +1,26 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "gofast/auto_fit.h"
 #include "gofast/split.h"
+#include "auto_internal.h"
 #include <math.h>
 #include <string.h>
-#define TRY(call) do { status = (call); if (status != GF_OK) return status; } while (0)
 #define NONE SIZE_MAX
 #define RUNGS 4
 #define RUNG_ROWS 500
+#define SLOTS (GF_AUTO_MAX_RESULTS+2)
+#define MAX_TRIALS 32
 
-/* Memory from both ends of one block: models grow from the low end, the state
- * of the search lies at the high end. */
-typedef struct { unsigned char *base; size_t low, high; } arena;
-typedef union { double d; size_t s; void *p; uint64_t u; } unit;
-static size_t rounded(size_t bytes) { return (bytes+sizeof(unit)-1)/sizeof(unit)*sizeof(unit); }
-static void *take(arena *a, size_t count, size_t size, int top) {
-    size_t bytes;
-    if (count > (SIZE_MAX-sizeof(unit))/size) return NULL;
-    bytes = rounded(count*size); if (bytes > a->high-a->low) return NULL;
-    if (top) { a->high -= bytes; return a->base+a->high; }
-    a->low += bytes; return a->base+a->low-bytes;
-}
-#define NEW(pointer, count) do { (pointer) = take(a, (count), sizeof *(pointer), 0); if (!(pointer)) return GF_BUFFER_TOO_SMALL; } while (0)
-#define TOP(pointer, count) do { (pointer) = take(a, (count), sizeof *(pointer), 1); if (!(pointer)) return GF_BUFFER_TOO_SMALL; } while (0)
-
-typedef struct { const char *name, *description; gf_auto_learner learner; size_t rounds, depth, hidden[2], least; double rate; int native; size_t rank; } recipe;
+typedef struct { const char *name, *description; gf_auto_learner learner; size_t rounds, depth, hidden[2], least; double rate; int native; size_t rank; int lags; double l2, subsample, dropout, decay; size_t leaf; } recipe;
 static const recipe recipes[] = {
-    {"linear", "linear or logistic regression", GF_AUTO_LINEAR, 0, 0, {0,0}, 0, 0, 0, 0},
-    {"trees-s", "up to 50 trees of depth 3", GF_AUTO_TREES, 50, 3, {0,0}, 0, .1, 0, 1},
-    {"trees-m", "up to 200 trees of depth 5", GF_AUTO_TREES, 200, 5, {0,0}, 0, .1, 0, 2},
-    {"trees-native", "up to 200 trees of depth 5 that split missing values and sets of categories", GF_AUTO_TREES, 200, 5, {0,0}, 0, .1, 1, 2},
-    {"network-s", "network with a hidden layer of 16", GF_AUTO_NETWORK, 0, 0, {16,0}, 0, .01, 0, 3},
-    {"network-l", "network with hidden layers of 64 and 32", GF_AUTO_NETWORK, 0, 0, {64,32}, 1000, .01, 0, 4},
-    {"trees-l", "up to 800 trees of depth 8", GF_AUTO_TREES, 800, 8, {0,0}, 300, .05, 0, 5}};
+    {"linear", "linear or logistic regression", GF_AUTO_LINEAR, 0, 0, {0,0}, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    {"trees-s", "up to 50 trees of depth 3", GF_AUTO_TREES, 50, 3, {0,0}, 0, .1, 0, 1, 0, 0, 0, 0, 0, 0},
+    {"trees-m", "up to 200 trees of depth 5", GF_AUTO_TREES, 200, 5, {0,0}, 0, .1, 0, 2, 0, 0, 0, 0, 0, 0},
+    {"trees-native", "up to 200 trees of depth 5 that split missing values and sets of categories", GF_AUTO_TREES, 200, 5, {0,0}, 0, .1, 1, 2, 0, 0, 0, 0, 0, 0},
+    {"network-s", "network with a hidden layer of 16", GF_AUTO_NETWORK, 0, 0, {16,0}, 0, .01, 0, 3, 0, 0, 0, 0, 0, 0},
+    {"network-l", "network with hidden layers of 64 and 32", GF_AUTO_NETWORK, 0, 0, {64,32}, 1000, .01, 0, 4, 0, 0, 0, 0, 0, 0},
+    {"trees-l", "up to 800 trees of depth 8", GF_AUTO_TREES, 800, 8, {0,0}, 300, .05, 0, 5, 0, 0, 0, 0, 0, 0},
+    {"linear-lags", "linear regression with earlier values", GF_AUTO_LINEAR, 0, 0, {0,0}, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0},
+    {"trees-lags", "up to 200 trees of depth 5 with earlier values", GF_AUTO_TREES, 200, 5, {0,0}, 0, .1, 0, 3, 1, 0, 0, 0, 0, 0}};
 #define RECIPES (sizeof recipes/sizeof *recipes)
 
 typedef struct {
@@ -40,7 +29,7 @@ typedef struct {
     size_t *train, *test; double *oof;           /* results x rows x outputs */
     size_t *fold_of;                             /* fold that tests a row, or NONE */
     const double *balance;
-    const recipe *use[GF_AUTO_MAX_RESULTS]; int weighted[GF_AUTO_MAX_RESULTS];
+    const recipe *use[SLOTS]; int weighted[SLOTS]; recipe tuned; /* two more places for tuning */
 } search;
 
 static void sift(double *v, size_t root, size_t n) {
@@ -64,12 +53,12 @@ static void sort_rows(const double *t, size_t *v, size_t n) {
     }
 }
 /* Fills, encoding and scaling are learned from the training rows only. */
-static gf_status fit_encoder(arena *a, const gf_auto_data *d, const size_t *rows, size_t n, int native, gf_auto_member *m) {
+static gf_status fit_encoder(arena *a, const gf_auto_data *d, const size_t *rows, size_t n, int native, size_t inputs, gf_auto_member *m) {
     double *fill, *mean, *factor, *values; size_t *codes, i, f, mark; unsigned char *indicator;
-    m->native = native; m->width = d->features; if (native) return GF_OK;
-    NEW(fill, d->features); NEW(mean, d->features); NEW(factor, d->features); NEW(codes, d->features); NEW(indicator, d->features);
+    m->native = native; m->inputs = m->width = inputs; if (native) return GF_OK;
+    NEW(fill, inputs); NEW(mean, inputs); NEW(factor, inputs); NEW(codes, inputs); NEW(indicator, inputs);
     mark = a->low; NEW(values, n); m->width = 0;
-    for (f = 0; f < d->features; ++f) {
+    for (f = 0; f < inputs; ++f) {
         size_t count = 0, top = 0; double sum = 0, square = 0;
         fill[f] = mean[f] = 0; factor[f] = 1; codes[f] = 0; indicator[f] = 0;
         for (i = 0; i < n; ++i) { double x = d->inputs[rows[i]*d->features+f]; if (isnan(x)) continue; values[count++] = x; if (x >= (double)top) top = d->categorical && d->categorical[f] ? (size_t)x+1 : 0; }
@@ -82,27 +71,28 @@ static gf_status fit_encoder(arena *a, const gf_auto_data *d, const size_t *rows
     }
     a->low = mark; m->fill = fill; m->mean = mean; m->factor = factor; m->codes = codes; m->indicator = indicator; return GF_OK;
 }
-static void encode(const gf_auto_member *m, size_t features, const double *x, double *out) {
-    size_t f, c;
+static void encode(const gf_auto_member *m, const double *x, double *out) {
+    size_t f, c, features = m->inputs;
     if (m->native) { memcpy(out, x, features*sizeof(double)); return; }
     for (f = 0; f < features; ++f) {
         if (m->codes[f]) { for (c = 0; c < m->codes[f]; ++c) *out++ = x[f] == (double)c; continue; }
         *out++ = ((isnan(x[f]) ? m->fill[f] : x[f])-m->mean[f])*m->factor[f]; if (m->indicator[f]) *out++ = isnan(x[f]);
     }
 }
-static size_t member_scratch(const gf_auto_member *m) {
+size_t gf_auto_member_scratch(const gf_auto_member *m) {
     size_t i, n = m->width; if (m->learner == GF_AUTO_NETWORK) for (i = 0; i < m->network.count; ++i) n += m->network.layers[i].outputs;
     return n;
 }
-static gf_status run_member(const gf_auto_member *m, size_t features, size_t classes, const double *x, double *out, double *scratch) {
+/* The encoded features are at the start of scratch. */
+static gf_status run_encoded(const gf_auto_member *m, size_t classes, double *out, double *scratch) {
     size_t outputs = classes ? classes : 1; gf_status status;
-    encode(m, features, x, scratch);
     if (m->learner == GF_AUTO_LINEAR) return classes ? gf_logistic_probabilities(m->weights, m->biases, classes, m->width, scratch, m->width, out, classes) : gf_linear_predict(m->weights, m->width, m->biases[0], scratch, m->width, out);
     if (m->learner == GF_AUTO_TREES) return classes ? gf_gbdt_probabilities(&m->trees, scratch, m->width, out, classes) : gf_gbdt_scores(&m->trees, scratch, m->width, out, 1);
-    TRY(gf_dense_predict(&m->network, scratch, m->width, out, outputs, scratch+m->width, member_scratch(m)-m->width));
+    TRY(gf_dense_predict(&m->network, scratch, m->width, out, outputs, scratch+m->width, gf_auto_member_scratch(m)-m->width));
     if (!classes) { out[0] = out[0]*m->target_scale+m->target_mean; if (!isfinite(out[0])) return GF_OVERFLOW; }
     return GF_OK;
 }
+static gf_status run_member(const gf_auto_member *m, size_t classes, const double *x, double *out, double *scratch) { encode(m, x, scratch); return run_encoded(m, classes, out, scratch); }
 static double row_weight(const search *s, size_t row, int weighted) {
     double w = s->d->weights ? s->d->weights[row] : 1; if (weighted) w *= s->balance[(size_t)s->d->targets[row]];
     return w > 0 ? w : 1e-300; /* zero would mean one to the learners */
@@ -126,7 +116,7 @@ static gf_status fit_network(search *s, const recipe *r, double *x, double *y, d
     size_t in = m->width, work, pred, train, *order; gf_optimizer o; double *first, *second, *scratch, *batch; gf_fit_config c; gf_fit_hooks h; gf_fit_report rep; gf_status status;
     TRY(gf_dense_requirements(&m->network, &pred, &train));
     TRY(gf_dense_initialize(&m->network, GF_INIT_AUTO, seed)); NEW(first, train-2*pred); NEW(second, train-2*pred); TRY(gf_optimizer_init(&o, GF_OPT_ADAM, train-2*pred, first, second));
-    memset(&c, 0, sizeof c); c.epochs = held ? 200 : 60; c.batch_size = 32; c.patience = held ? 10 : 0; c.learning_rate = r->rate; c.seed = seed+1;
+    memset(&c, 0, sizeof c); c.epochs = held ? 200 : 60; c.batch_size = 32; c.patience = held ? 10 : 0; c.learning_rate = r->rate; c.dropout = r->dropout; o.weight_decay = r->decay; c.seed = seed+1;
     TRY(gf_dense_fit_workspace(&m->network, n, 32, &work)); NEW(scratch, work); NEW(order, n); NEW(batch, 32); h.on_epoch = NULL; h.cancelled = network_goes_on; h.user = s;
     return gf_dense_fit_weighted(&m->network, x, y, w, n, n, held ? x+n*in : NULL, held ? y+n*s->outputs : NULL, held ? w+n : NULL, held, held, &c, &o, &h, &rep, scratch, work, order, n, batch, 32);
 }
@@ -134,7 +124,7 @@ static gf_status fit_trees(search *s, const recipe *r, double *x, double *y, dou
     gf_gbdt_train_config c; gf_gbdt_validation v; gf_gbdt_bin_map map; size_t nd, ni, nf, sample, *counts, *indices; double *edges, *scratch, *values; unsigned char *missing; gf_gbdt_train_frame *frames; const unsigned char *categorical = m->native ? s->d->categorical : NULL; gf_status status;
     TRY(gf_gbdt_quantile_sample_capacity(n, &sample)); NEW(edges, m->width*255); NEW(counts, m->width); NEW(missing, m->width); NEW(values, sample);
     TRY(gf_gbdt_quantile_bins_fit(&map, x, n, m->width, 256, categorical, edges, m->width*255, counts, m->width, missing, m->width, values, sample));
-    memset(&c, 0, sizeof c); c.rounds = r->rounds; c.max_depth = r->depth; c.min_leaf = least; c.learning_rate = r->rate; c.seed = seed; c.bin_map = &map;
+    memset(&c, 0, sizeof c); c.rounds = r->rounds; c.max_depth = r->depth; c.min_leaf = least; c.learning_rate = r->rate; c.l2 = r->l2; c.subsample = r->subsample; c.seed = seed; c.bin_map = &map;
     if (categorical) { c.categorical = categorical; c.categorical_count = m->width; c.category_storage = codes; c.category_capacity = code_count; }
     if (held) { memset(&v, 0, sizeof v); v.data = x+n*m->width; v.targets = y+n; v.weights = w+n; v.rows = held; NEW(v.scores, held*s->outputs); v.score_capacity = held*s->outputs; c.validation = &v; }
     TRY(categorical ? gf_gbdt_train_workspace_categorical(n, m->width, r->depth, s->d->classes, &nd, &ni, &nf) : gf_gbdt_train_workspace(n, 256, r->depth, s->d->classes, &nd, &ni, &nf));
@@ -144,21 +134,22 @@ static gf_status fit_trees(search *s, const recipe *r, double *x, double *y, dou
 /* Trains a recipe on the rows, which may be reordered. The model stays at the
  * low end of the arena, everything else is released. */
 static gf_status fit_member(search *s, const recipe *r, int weighted, size_t *rows, size_t n, uint64_t seed, gf_auto_member *m) {
-    arena *a = s->a; const gf_auto_data *d = s->d; size_t i, j, train = n, mark, k = s->outputs; double *x, *y, *w; gf_status status;
+    arena *a = s->a; const gf_auto_data *d = s->d; size_t i, j, train = n, mark, k = s->outputs; double *x, *y, *w, *average; gf_status status;
     memset(m, 0, sizeof *m); m->learner = r->learner; m->target_scale = 1;
     if (r->learner != GF_AUTO_LINEAR) TRY(hold_out(s, a, rows, n, seed, &train));
-    TRY(fit_encoder(a, d, rows, train, r->native, m));
+    TRY(fit_encoder(a, d, rows, train, r->native, r->lags || !d->base_features ? d->features : d->base_features, m)); NEW(average, m->width);
 #define MATRICES(targets) do { NEW(x, n*m->width); NEW(y, n*(targets)); NEW(w, n); \
-        for (i = 0; i < n; ++i) { encode(m, d->features, d->inputs+rows[i]*d->features, x+i*m->width); w[i] = row_weight(s, rows[i], weighted); } } while (0)
+        for (i = 0; i < n; ++i) { encode(m, d->inputs+rows[i]*d->features, x+i*m->width); w[i] = row_weight(s, rows[i], weighted); } \
+        for (j = 0; j < m->width; ++j) { size_t seen = 0; double mean = 0; for (i = 0; i < n; ++i) { double v = x[i*m->width+j]; if (!isnan(v)) mean += (v-mean)/(double)++seen; } average[j] = m->native && ((d->categorical && d->categorical[j]) || !seen) ? NAN : mean; } m->average = average; } while (0)
     if (r->learner == GF_AUTO_LINEAR) {
         double *weights, *biases, *scratch; size_t work;
         NEW(weights, m->width*k); NEW(biases, k); mark = a->low; MATRICES(1);
         if (d->classes) {
-            size_t *classes; gf_logistic_config c = {0, 0, 0}; gf_logistic_report rep; NEW(classes, n); for (i = 0; i < n; ++i) classes[i] = (size_t)d->targets[rows[i]];
+            size_t *classes; gf_logistic_config c = {0, 0, 0}; gf_logistic_report rep; c.l2 = r->l2; NEW(classes, n); for (i = 0; i < n; ++i) classes[i] = (size_t)d->targets[rows[i]];
             TRY(gf_logistic_fit_workspace(m->width, k, &work)); NEW(scratch, work); TRY(gf_logistic_fit(x, classes, w, n, m->width, k, &c, weights, biases, &rep, scratch, work));
         } else {
             for (i = 0; i < n; ++i) y[i] = d->targets[rows[i]];
-            TRY(gf_linear_fit_workspace(m->width, &work)); NEW(scratch, work); TRY(gf_linear_fit_weighted(x, n*m->width, y, n, w, n, n, m->width, 1e-6, weights, biases, scratch, work));
+            TRY(gf_linear_fit_workspace(m->width, &work)); NEW(scratch, work); TRY(gf_linear_fit_weighted(x, n*m->width, y, n, w, n, n, m->width, r->l2 > 0 ? r->l2 : 1e-6, weights, biases, scratch, work));
         }
         m->weights = weights; m->biases = biases;
     } else if (r->learner == GF_AUTO_NETWORK) {
@@ -175,6 +166,7 @@ static gf_status fit_member(search *s, const recipe *r, int weighted, size_t *ro
         TRY(fit_network(s, r, x, y, w, train, n-train, seed, m, a));
     } else {
         size_t trees_wanted = r->rounds*(d->classes > 2 ? d->classes : 1), least = train >= 200 ? 20 : train/10 > 3 ? train/10 : 3, leaves = train/least+1, cap = (size_t)1 << r->depth, node_count, code_count = 0, used = 0, codes_used = 0; gf_tree *trees; gf_tree_node *nodes, *moved; int32_t *codes = NULL; double *base;
+        if (r->leaf && r->leaf < train/3) { least = r->leaf; leaves = train/least+1; }
         if (leaves < cap) cap = leaves;
         node_count = trees_wanted*(2*cap-1); if (r->native && d->categorical) code_count = trees_wanted*(cap-1)*32+1;
         NEW(base, k); NEW(trees, trees_wanted); if (code_count) NEW(codes, code_count); NEW(nodes, node_count); mark = a->low; MATRICES(1); for (i = 0; i < n; ++i) y[i] = d->targets[rows[i]];
@@ -226,7 +218,7 @@ static void summarize(const double *v, size_t n, double *mean, double *sd) {
     *mean = m; *sd = n > 1 ? sqrt(q/(double)(n-1)) : 0;
 }
 static void measure(const search *s, const gf_auto_member *m, size_t bytes, gf_auto_candidate *c) {
-    double operations = (double)s->d->features+(double)m->width; size_t i, j;
+    double operations = (double)m->inputs+(double)m->width; size_t i, j;
     if (m->learner == GF_AUTO_LINEAR) operations += (double)(m->width*s->outputs);
     else if (m->learner == GF_AUTO_NETWORK) for (i = 0; i < m->network.count; ++i) operations += (double)(m->network.layers[i].inputs*m->network.layers[i].outputs)+10*(double)m->network.layers[i].outputs;
     else for (i = 0; i < m->trees.tree_count; ++i) { double depth = 1; for (j = m->trees.trees[i].node_count; j > 1; j /= 2) depth += 1; operations += 4*depth; }
@@ -247,8 +239,8 @@ static gf_status evaluate(search *s, size_t index, size_t rung, size_t size, dou
         TRY(fit_member(s, s->use[index], s->weighted[index], s->train, train, seed_for(s, rung, index, f), &m));
         if (s->c.clock) seconds += s->c.clock(s->c.user)-begin;
         if (!f) measure(s, &m, a->low-mark, &out->measured);
-        NEW(scratch, member_scratch(&m)); if (s->c.clock) begin = s->c.clock(s->c.user);
-        for (i = 0; i < test; ++i) TRY(run_member(&m, s->d->features, s->d->classes, s->d->inputs+s->test[i]*s->d->features, oof+s->test[i]*s->outputs, scratch));
+        NEW(scratch, gf_auto_member_scratch(&m)); if (s->c.clock) begin = s->c.clock(s->c.user);
+        for (i = 0; i < test; ++i) TRY(run_member(&m, s->d->classes, s->d->inputs+s->test[i]*s->d->features, oof+s->test[i]*s->outputs, scratch));
         if (s->c.clock) latency += (s->c.clock(s->c.user)-begin)/(double)test;
         scores[f] = score_rows(s, oof, s->test, test, s->c.score); used += test; a->low = mark;
     }
@@ -326,12 +318,75 @@ static gf_status calibrate(search *s, size_t winner, gf_auto_fit_report *r, gf_c
       else { TOP(offsets, cal+1); TOP(x, c.step_count); TOP(y, c.step_count); memcpy(offsets, c.offsets, (cal+1)*sizeof *offsets); memcpy(x, c.x, c.step_count*sizeof(double)); memcpy(y, c.y, c.step_count*sizeof(double)); chosen->offsets = offsets; chosen->x = x; chosen->y = y; } }
     r->calibrated = 1; *oof_out = fitted[pick]; a->low = mark; return GF_OK;
 }
+static size_t leaf_limit(size_t rows) { return rows/20+34 < 256 ? rows/20+34 : 256; }
+#define PICK(list) (list)[gf_random_below(&g, (uint32_t)(sizeof (list)/sizeof *(list)))]
+/* Settings around a recipe, the same number for every seed. */
+static size_t settings(const recipe *base, size_t rows, uint64_t seed, recipe *out, size_t count) {
+    static const double rates[] = {.03, .06, .1, .2}, l2[] = {.1, 1, 10}, samples[] = {.7, .85, 1}, steps[] = {.003, .01, .03}, drops[] = {0, .1, .2}, decays[] = {0, 1e-4, 1e-3}, scales[] = {.5, 1, 2}, penalties[] = {1e-3, .01, .1, 1, 10}; static const size_t leaves[] = {10, 20, 40};
+    size_t n = 0, tries, i, limit = rows >= 300 ? 800*leaf_limit(rows) : 200*(leaf_limit(rows) < 32 ? leaf_limit(rows) : 32); gf_random g; gf_random_init(&g, seed);
+    if (base->learner == GF_AUTO_LINEAR) { for (; n < count && n < 5; ++n) { out[n] = *base; out[n].l2 = penalties[n]; } return n; }
+    for (tries = 0; tries < 50*count && n < count; ++tries) {
+        recipe r = *base;
+        if (r.learner == GF_AUTO_TREES) {
+            double rounds; r.depth = r.depth-1+(size_t)gf_random_below(&g, 3); r.rate = PICK(rates); r.leaf = PICK(leaves); r.l2 = PICK(l2); r.subsample = PICK(samples);
+            rounds = floor((double)base->rounds*.1/r.rate+.5); if (rounds > (double)base->rounds) r.rounds = rounds < 800 ? (size_t)rounds : 800;
+            { size_t cap = (size_t)1 << r.depth, most = rows/r.leaf+1; if (r.rounds*(most < cap ? most : cap) > limit) continue; }
+        } else { double scale = PICK(scales); r.rate = PICK(steps); r.dropout = PICK(drops); r.decay = PICK(decays); for (i = 0; i < 2; ++i) if (r.hidden[i]) r.hidden[i] = (size_t)((double)r.hidden[i]*scale); }
+        for (i = 0; i < n; ++i) if (out[i].depth == r.depth && out[i].rate == r.rate && out[i].leaf == r.leaf && out[i].l2 == r.l2 && out[i].subsample == r.subsample && out[i].dropout == r.dropout && out[i].decay == r.decay && out[i].hidden[0] == r.hidden[0]) break;
+        if (i == n) out[n++] = r;
+    }
+    return n;
+}
+static int better(const gf_auto_fit_report *r, double a, double b) { return r->maximize ? a > b : a < b; }
+/* Successive halving over settings around the winner, on its folds. */
+static gf_status tune(search *s, gf_auto_fit_report *r, size_t size, double *scores) {
+    recipe trial[MAX_TRIALS]; double means[MAX_TRIALS]; size_t alive[MAX_TRIALS], count, left, i, j, rung, sizes[3], rungs = 1, w = r->winner, slot = GF_AUTO_MAX_RESULTS, kept = slot+1, best = NONE; gf_auto_result one, top; gf_auto_tuning *t = &r->tuning; gf_auto_candidate *won = &r->results[w].measured; gf_status status;
+    if (r->results[w].learner == GF_AUTO_COMBINED || s->c.without_tuning || s->c.compare_only) return GF_OK;
+    memset(&top, 0, sizeof top); left = count = settings(s->use[w], s->d->rows, seed_for(s, 15, w, 0), trial, s->c.trials); t->before = t->after = *won; for (i = 0; i < count; ++i) alive[i] = i;
+    sizes[0] = size; for (i = size/3; count > 1 && i >= RUNG_ROWS && rungs < 3; i /= 3) sizes[rungs++] = i;
+    for (rung = 0; rung < rungs && left; ++rung) {
+        size_t done = 0; int last = rung+1 == rungs;
+        for (i = 0; i < left; ++i) {
+            memset(&one, 0, sizeof one); s->use[slot] = &trial[alive[i]]; s->weighted[slot] = s->weighted[w];
+            status = evaluate(s, slot, 16+rung, sizes[rungs-1-rung], scores, &one); if (status == GF_CANCELLED) { r->stopped = 1; return GF_OK; }
+            if (status != GF_OK) { s->a->low = 0; continue; }
+            if (last && (best == NONE || better(r, one.measured.mean, top.measured.mean))) { size_t tmp = slot; best = alive[i]; top = one; slot = kept; kept = tmp; }
+            for (j = done++; j && better(r, one.measured.mean, means[j-1]); --j) { means[j] = means[j-1]; alive[j] = alive[j-1]; }
+            means[j] = one.measured.mean; alive[j] = alive[i];
+        }
+        left = last ? done : done < 2 ? done : (done+2)/3;
+    }
+    if (best == NONE) return GF_OK;
+    { const recipe *p = &trial[best]; t->trials = count; t->after = top.measured; t->l2 = p->l2; t->learning_rate = p->rate; t->rounds = p->rounds; t->depth = p->depth; t->min_leaf = p->leaf; t->subsample = p->subsample; t->dropout = p->dropout; t->weight_decay = p->decay; t->hidden[0] = p->hidden[0]; t->hidden[1] = p->hidden[1]; }
+    if (!better(r, top.measured.mean, won->mean) || fabs(top.measured.mean-won->mean) <= top.measured.standard_deviation || (s->c.max_model_bytes && top.measured.model_bytes > s->c.max_model_bytes) || (s->c.max_latency_seconds > 0 && top.measured.latency_seconds > s->c.max_latency_seconds) || (s->c.goal == GF_AUTO_SIZE && top.measured.model_bytes > won->model_bytes) || (s->c.goal == GF_AUTO_SPEED && top.measured.latency_seconds > 1.1*won->latency_seconds)) return GF_OK;
+    t->accepted = 1; s->tuned = trial[best]; s->use[w] = &s->tuned; top.measured.rank = won->rank; *won = top.measured; memcpy(s->oof+w*s->d->rows*s->outputs, s->oof+kept*s->d->rows*s->outputs, s->d->rows*s->outputs*sizeof(double)); return GF_OK;
+}
+static double quantile(const double *v, size_t n, double q) { double at = q*(double)(n-1); size_t i = (size_t)at; return i+1 < n ? v[i]+(at-(double)i)*(v[i+1]-v[i]) : v[n-1]; }
+/* Quantiles of the out-of-fold errors, checked fold by fold with the others. */
+static gf_status intervals(search *s, size_t winner, gf_auto_fit_report *r, gf_auto_model *m) {
+    arena *a = s->a; size_t mark = a->low, *rows, n, i, f, used = 0, inside = 0; double *errors; const double *oof = s->oof+winner*s->d->rows, wanted = s->c.interval_high-s->c.interval_low; double width = 0;
+    if (s->d->classes || s->c.without_intervals) return GF_OK;
+    NEW(rows, s->d->rows); NEW(errors, s->d->rows); n = tested_rows(s, rows);
+    for (f = 0; f <= s->c.folds; ++f) { /* the last pass takes all errors */
+        size_t k = 0; double low, high;
+        for (i = 0; i < n; ++i) if (f == s->c.folds || (s->d->times ? s->fold_of[rows[i]] < f : s->fold_of[rows[i]] != f)) errors[k++] = s->d->targets[rows[i]]-oof[rows[i]];
+        if (k < 10) continue;
+        sort(errors, k); low = quantile(errors, k, s->c.interval_low); high = quantile(errors, k, s->c.interval_high);
+        if (f == s->c.folds) { m->interval_low = low; m->interval_high = high; break; }
+        for (i = 0; i < n; ++i) if (s->fold_of[rows[i]] == f) { double e = s->d->targets[rows[i]]-oof[rows[i]]; ++used; inside += e >= low && e <= high; width += high-low; }
+    }
+    if (used) { r->interval_coverage = (double)inside/(double)used; r->interval_width = width/(double)used; r->has_interval = m->has_interval = fabs(r->interval_coverage-wanted) <= .1; }
+    a->low = mark; return GF_OK;
+}
 static gf_status check(const gf_auto_data *d, const gf_auto_config *in, gf_auto_config *c) {
     size_t i, f; if (!d || !d->inputs || !d->targets || !d->features || d->rows < 10 || d->classes == 1) return GF_INVALID_ARGUMENT;
     if (d->rows > SIZE_MAX/sizeof(double)/d->features || d->classes > d->rows) return GF_OVERFLOW;
     memset(c, 0, sizeof *c); if (in) *c = *in;
     if (!c->folds) c->folds = 5;
     if (!c->seed) c->seed = 1;
+    if (!c->trials) c->trials = 12;
+    if (c->interval_low == 0 && c->interval_high == 0) { c->interval_low = .1; c->interval_high = .9; }
+    if (c->trials > MAX_TRIALS || !(c->interval_low > 0 && c->interval_low < c->interval_high && c->interval_high < 1) || d->base_features >= d->features || c->goal < GF_AUTO_BALANCED || c->goal > GF_AUTO_SIZE) return GF_INVALID_ARGUMENT;
     if (c->folds < 2 || c->folds+1 > d->rows || !(c->tolerance >= 0 && c->tolerance < 1) || c->score < GF_AUTO_SCORE_DEFAULT || c->score > GF_AUTO_SCORE_R2 || (c->score && (c->score <= GF_AUTO_SCORE_LOG_LOSS) != (d->classes > 0)) ||
         (c->threshold && d->classes != 2) || (d->times && !(d->gap >= 0))) return GF_INVALID_ARGUMENT;
     for (i = 0; i < d->rows; ++i) {
@@ -340,27 +395,31 @@ static gf_status check(const gf_auto_data *d, const gf_auto_config *in, gf_auto_
     }
     return GF_OK;
 }
-gf_status gf_auto_fit_memory(const gf_auto_data *d, const gf_auto_config *config, size_t *bytes) {
-    gf_auto_config c; size_t i, f, width = 0, k; double total, n; gf_status status;
-    if (!bytes) return GF_INVALID_ARGUMENT;
-    TRY(check(d, config, &c)); k = d->classes ? d->classes : 1; n = (double)d->rows;
-    for (f = 0; f < d->features; ++f) { size_t top = 1; if (d->categorical && d->categorical[f]) { for (i = 0; i < d->rows; ++i) { double x = d->inputs[i*d->features+f]; if (x >= (double)top) top = (size_t)x+1; } } width += top+1; }
-    { double w = (double)width, o = (double)k, boosted = o > 2 ? o : 1, leaves = n/20+34 < 256 ? n/20+34 : 256, small = leaves < 32 ? leaves : 32, big = d->rows >= 300 ? 800*leaves : 0, nodes, meta = 3*o, one;
-      nodes = boosted*2*(big > 200*small ? big : 200*small)*(double)sizeof(gf_tree_node)+boosted*800*(double)sizeof(gf_tree)+(d->categorical ? boosted*200*small*32*4 : 0);
-      one = nodes+8*(3*n*w+n*(4+2*o)+w*300+w*1300+(64+w)*o*40+w*w*4+70000)+w*o*8*30;               /* one member while it trains */
-      total = nodes*2+one+8*(GF_AUTO_MAX_RESULTS*n*o+8*n+4*o+2*n*o)+8*n*(8*o+12)+meta*meta*200+8*n*3*o; /* two finished members, search state, calibration and stacking */
-      if (d->times || k > 2) total += 8*n*o*4; }
-    total = total*1.05+65536; if (total > (double)(SIZE_MAX/2)) return GF_OVERFLOW;
+/* width counts every column after encoding. */
+gf_status gf_auto_memory_bound(size_t rows, size_t width, size_t k, int categorical, int timed, size_t *bytes) {
+    double n = (double)rows, w = (double)width, o = (double)k, boosted = o > 2 ? o : 1, leaves = (double)leaf_limit(rows), small = leaves < 32 ? leaves : 32, big = rows >= 300 ? 800*leaves : 0, nodes, meta = 3*o, one, total;
+    nodes = boosted*2*(big > 200*small ? big : 200*small)*(double)sizeof(gf_tree_node)+boosted*800*(double)sizeof(gf_tree)+(categorical ? boosted*(big > 200*small ? big : 200*small)*32*4 : 0);
+    one = nodes+8*(3*n*w+n*(4+2*o)+w*300+w*1300+(64+w)*o*40+w*w*4+70000)+w*o*8*30;               /* one member while it trains */
+    total = nodes*2+one+8*(SLOTS*n*o+8*n+4*o+2*n*o)+8*n*(8*o+12)+meta*meta*200+8*n*3*o; /* two finished members, search state, calibration and stacking */
+    if (timed || k > 2) total += 8*n*o*4;
+    total = total*1.05+65536; if (!(total < (double)(SIZE_MAX/2))) return GF_OVERFLOW;
     *bytes = rounded((size_t)total); return GF_OK;
+}
+gf_status gf_auto_fit_memory(const gf_auto_data *d, const gf_auto_config *config, size_t *bytes) {
+    gf_auto_config c; size_t i, f, width = 0; gf_status status;
+    if (!bytes) return GF_INVALID_ARGUMENT;
+    TRY(check(d, config, &c));
+    for (f = 0; f < d->features; ++f) { size_t top = 1; if (d->categorical && d->categorical[f]) { for (i = 0; i < d->rows; ++i) { double x = d->inputs[i*d->features+f]; if (x >= (double)top) top = (size_t)x+1; } } width += top+1; }
+    return gf_auto_memory_bound(d->rows, width, d->classes ? d->classes : 1, d->categorical != NULL, d->times != NULL, bytes);
 }
 gf_status gf_auto_fit(const gf_auto_data *d, const gf_auto_config *config, void *memory, size_t bytes, gf_auto_model *model, gf_auto_fit_report *report) {
     arena block, *a = &block; search s; gf_auto_config c; gf_auto_fit_report r; gf_auto_model m; gf_calibration calibration; gf_auto_candidate *cands; gf_auto_candidate_report *marks; gf_auto_choice choice; gf_auto_choice_config rule;
-    size_t i, f, rung, sizes[RUNGS], rungs, *alive, *finished, *kept, *work, alive_count = 0, members[GF_AUTO_MAX_MEMBERS] = {0, 0, 0}, member_count = 0, full = 0, train, test, *counts; double *scores, *oof = NULL, *balance = NULL, votes[GF_AUTO_MAX_MEMBERS] = {1, 1, 1}; int native = 0, pass; gf_status status;
+    size_t i, f, rung, sizes[RUNGS], rungs, *alive, *finished, *kept, *work, alive_count = 0, members[GF_AUTO_MAX_MEMBERS] = {0, 0, 0}, member_count = 0, full = 0, final = 0, train, test, *counts; double *scores, *oof = NULL, *balance = NULL, votes[GF_AUTO_MAX_MEMBERS] = {1, 1, 1}; int native = 0, pass; gf_status status;
     if (!memory || !model || !report) return GF_INVALID_ARGUMENT;
     TRY(check(d, config, &c)); memset(&r, 0, sizeof r); memset(&s, 0, sizeof s); memset(&m, 0, sizeof m); memset(&calibration, 0, sizeof calibration);
     r.winner = r.best = NONE; r.folds = c.folds; r.loss_before = r.loss_platt = r.loss_isotonic = NAN; block.base = (unsigned char *)memory; block.low = 0; block.high = bytes/sizeof(unit)*sizeof(unit);
     s.d = d; s.a = a; s.outputs = d->classes ? d->classes : 1;
-    TOP(s.oof, GF_AUTO_MAX_RESULTS*d->rows*s.outputs); TOP(s.order, d->rows); TOP(s.train, d->rows); TOP(s.test, d->rows); TOP(s.fold_of, d->rows); TOP(s.starts, s.outputs+1); TOP(scores, c.folds); TOP(counts, s.outputs); TOP(balance, s.outputs);
+    TOP(s.oof, SLOTS*d->rows*s.outputs); TOP(s.order, d->rows); TOP(s.train, d->rows); TOP(s.test, d->rows); TOP(s.fold_of, d->rows); TOP(s.starts, s.outputs+1); TOP(scores, c.folds); TOP(counts, s.outputs); TOP(balance, s.outputs);
     TOP(cands, GF_AUTO_MAX_RESULTS); TOP(marks, GF_AUTO_MAX_RESULTS); TOP(alive, GF_AUTO_MAX_RESULTS); TOP(finished, GF_AUTO_MAX_RESULTS); TOP(kept, GF_AUTO_MAX_RESULTS); TOP(work, GF_AUTO_MAX_RESULTS);
     if (d->classes) { gf_auto_class_profile p; size_t *ids = s.train; for (i = 0; i < d->rows; ++i) ids[i] = (size_t)d->targets[i]; TRY(gf_auto_profile_classification(ids, d->rows, d->classes, counts, d->classes, &p)); r.imbalanced = p.imbalanced; for (i = 0; i < d->classes; ++i) balance[i] = (double)d->rows/((double)d->classes*(double)counts[i]); if (!c.score) c.score = p.imbalanced ? GF_AUTO_SCORE_BALANCED_ACCURACY : GF_AUTO_SCORE_ACCURACY; }
     else if (!c.score) { gf_auto_regression_profile p; double *values; size_t mark = a->low; NEW(values, d->rows); TRY(gf_auto_profile_regression(d->targets, d->rows, values, d->rows, &p)); c.score = p.has_outliers ? GF_AUTO_SCORE_MAE : GF_AUTO_SCORE_RMSE; a->low = mark; }
@@ -376,7 +435,7 @@ gf_status gf_auto_fit(const gf_auto_data *d, const gf_auto_config *config, void 
     if (d->categorical) for (f = 0; f < d->features; ++f) native = native || d->categorical[f];
     for (pass = 0; pass < (r.imbalanced ? 2 : 1); ++pass) for (i = 0; i < RECIPES; ++i) {
         const recipe *p = &recipes[i]; gf_auto_result *out = &r.results[r.count];
-        if ((p->native && !native) || (p->learner == GF_AUTO_LINEAR && c.without_linear) || (p->learner == GF_AUTO_TREES && c.without_trees) || (p->learner == GF_AUTO_NETWORK && c.without_networks) || d->rows < p->least || r.count+2 >= GF_AUTO_MAX_RESULTS) continue;
+        if ((p->native && !native) || (p->learner == GF_AUTO_LINEAR && c.without_linear) || (p->learner == GF_AUTO_TREES && c.without_trees) || (p->learner == GF_AUTO_NETWORK && c.without_networks) || d->rows < p->least || (p->lags && !d->base_features) || (c.probe && !p->lags && p->rank > 1) || r.count+2 >= GF_AUTO_MAX_RESULTS) continue;
         out->name = p->name; out->description = p->description; out->learner = p->learner; out->weighted = pass; out->measured.rank = p->rank; s.use[r.count] = p; s.weighted[r.count] = pass; alive[alive_count++] = r.count++;
     }
     if (!alive_count) return GF_INVALID_ARGUMENT;
@@ -398,14 +457,18 @@ gf_status gf_auto_fit(const gf_auto_data *d, const gf_auto_config *config, void 
     }
     if (!full) { *report = r; return r.stopped ? GF_CANCELLED : GF_END; }
     for (i = 0; i < d->rows; ++i) s.fold_of[i] = NONE;
-    { size_t size = full; /* the rung that was completed */
+    { size_t size = d->rows; /* the rung that was completed */
+      if (d->times) for (i = 0; i < rungs; ++i) if (sizes[i] == full) size = full;
       for (i = 0; i < rungs; ++i) if (!d->times) { for (f = 0, size = 0; f < c.folds; ++f) { fold_rows(&s, f, sizes[i], &train, &test); size += test; } if (size == full) { size = sizes[i]; break; } }
-      for (f = 0; f < c.folds; ++f) { fold_rows(&s, f, size, &train, &test); for (i = 0; i < test; ++i) s.fold_of[s.test[i]] = f; } }
+      for (f = 0; f < c.folds; ++f) { fold_rows(&s, f, size, &train, &test); for (i = 0; i < test; ++i) s.fold_of[s.test[i]] = f; }
+      final = size; }
     TRY(ensembles(&s, &r, full, members, &member_count, votes, scores));
     for (i = 0; i < r.count; ++i) cands[i] = r.results[i].measured;
     memset(&rule, 0, sizeof rule); rule.goal = c.goal; rule.tolerance = c.tolerance; rule.max_latency_seconds = c.max_latency_seconds; rule.max_model_bytes = c.max_model_bytes; rule.maximize = r.maximize;
     TRY(gf_auto_choose(cands, r.count, &rule, marks, GF_AUTO_MAX_RESULTS, &choice)); r.winner = choice.winner; r.best = choice.best; for (i = 0; i < r.count; ++i) { r.results[i].status = marks[i].status; r.results[i].pareto = marks[i].pareto; }
     if (r.winner == NONE) { *report = r; return GF_END; }
+    if (c.compare_only) { *report = r; return GF_OK; }
+    TRY(tune(&s, &r, final, scores)); TRY(intervals(&s, r.winner, &r, &m));
     TRY(calibrate(&s, r.winner, &r, &calibration, &oof));
     if (c.threshold) {
         size_t n, count = 0, mark = a->low, *rows; double *p; unsigned char *t; gf_calibration_item *items; NEW(rows, d->rows); NEW(p, d->rows); NEW(t, d->rows); NEW(items, d->rows); n = tested_rows(&s, rows);
@@ -418,7 +481,7 @@ gf_status gf_auto_fit(const gf_auto_data *d, const gf_auto_config *config, void 
     m.features = d->features; m.classes = d->classes; { size_t list[GF_AUTO_MAX_MEMBERS], n = 1, k = s.outputs, *rows; double *meta, *biases, *own; int combined = r.results[r.winner].learner == GF_AUTO_COMBINED;
       list[0] = r.winner; if (combined) { n = member_count; memcpy(list, members, sizeof list); }
       TOP(rows, d->rows);
-      for (i = 0; i < n; ++i) { size_t j, need; for (j = 0; j < d->rows; ++j) rows[j] = d->times ? s.order[j] : j; TRY(fit_member(&s, s.use[list[i]], s.weighted[list[i]], rows, d->rows, seed_for(&s, RUNGS, list[i], 0), &m.members[i])); need = member_scratch(&m.members[i]); if (need > m.scratch_doubles) m.scratch_doubles = need; }
+      for (i = 0; i < n; ++i) { size_t j, need; for (j = 0; j < d->rows; ++j) rows[j] = d->times ? s.order[j] : j; TRY(fit_member(&s, s.use[list[i]], s.weighted[list[i]], rows, d->rows, seed_for(&s, RUNGS, list[i], 0), &m.members[i])); need = gf_auto_member_scratch(&m.members[i]); if (need > m.scratch_doubles) m.scratch_doubles = need; }
       m.member_count = n; m.scratch_doubles += n*k+k;
       if (combined) { size_t *tested; gf_ensemble_method method = r.results[r.winner].name[0] == 's' ? GF_ENSEMBLE_STACKING : GF_ENSEMBLE_VOTING; NEW(own, n); memcpy(own, votes, n*sizeof(double)); NEW(meta, n*k*k); NEW(biases, k); TOP(tested, d->rows); TRY(combine(&s, members, n, own, method, tested, tested_rows(&s, tested), NONE, &m.ensemble, meta, biases)); }
       if (r.calibrated) { size_t cal = k == 2 ? 1 : k, *offsets; double *x, *y; m.calibrated = 1; m.calibration = calibration;
@@ -434,11 +497,51 @@ gf_status gf_auto_predict(const gf_auto_model *m, const double *x, size_t n, dou
     if (ns < m->scratch_doubles) return GF_BUFFER_TOO_SMALL;
     for (i = 0; i < n; ++i) if (isinf(x[i])) return GF_INVALID_ARGUMENT;
     joined = scratch; work = scratch+m->member_count*k;
-    for (i = 0; i < m->member_count; ++i) TRY(run_member(&m->members[i], n, m->classes, x, joined+i*k, work));
+    for (i = 0; i < m->member_count; ++i) TRY(run_member(&m->members[i], m->classes, x, joined+i*k, work));
     if (m->member_count > 1) TRY(gf_ensemble_combine(&m->ensemble, joined, m->member_count*k, scores, k, NULL)); else memcpy(scores, joined, k*sizeof(double));
     if (!m->classes) return GF_OK;
     for (i = 1; i < k; ++i) if (scores[i] > scores[best]) best = i;
     if (m->calibrated) { memcpy(work, scores, k*sizeof(double)); TRY(gf_calibration_apply(&m->calibration, work, k, scores, k, 1, best, &best)); }
     if (m->has_threshold) best = scores[1] >= m->threshold;
     *label = best; return GF_OK;
+}
+/* Encodes for one member, with every column of an unknown group at its average. */
+static void masked(const gf_auto_member *m, const double *x, const size_t *groups, const unsigned char *known, double *out) {
+    size_t f, c, at = 0; encode(m, x, out);
+    for (f = 0; f < m->inputs; ++f) { size_t width = m->native ? 1 : m->codes[f] ? m->codes[f] : 1+(size_t)m->indicator[f]; if (!known[groups[f]]) for (c = 0; c < width; ++c) out[at+c] = m->average[at+c]; at += width; }
+}
+static gf_status partial(const gf_auto_model *m, const double *x, size_t label, const size_t *groups, const unsigned char *known, double *scratch, double *value) {
+    size_t i, k = m->classes ? m->classes : 1, unused; double *joined = scratch, *out = joined+m->member_count*k, *work = out+k; gf_status status;
+    for (i = 0; i < m->member_count; ++i) { masked(&m->members[i], x, groups, known, work); TRY(run_encoded(&m->members[i], m->classes, joined+i*k, work)); }
+    if (m->member_count > 1) TRY(gf_ensemble_combine(&m->ensemble, joined, m->member_count*k, out, k, NULL)); else memcpy(out, joined, k*sizeof(double));
+    if (m->calibrated) { TRY(gf_calibration_apply(&m->calibration, out, k, work, k, 1, 0, &unused)); memcpy(out, work, k*sizeof(double)); }
+    *value = out[m->classes ? label : 0]; return GF_OK;
+}
+#define EXACT_GROUPS 10
+gf_status gf_auto_explain_scratch(const gf_auto_model *m, size_t groups, size_t *doubles) {
+    size_t orders; if (!m || !doubles || !groups) return GF_INVALID_ARGUMENT;
+    if (groups > (SIZE_MAX/sizeof(double)-m->scratch_doubles-2048)/2) return GF_OVERFLOW;
+    orders = groups <= EXACT_GROUPS ? (size_t)1 << groups : groups; *doubles = m->scratch_doubles+orders+groups+1+(m->classes ? m->classes : 1); return GF_OK;
+}
+gf_status gf_auto_explain(const gf_auto_model *m, const double *x, size_t nx, size_t label, const size_t *groups, size_t n, gf_auto_explanation *out, double *phi, double *scratch, size_t ns) {
+    size_t i, k, need, *order; unsigned char *known; double *values, base, full; gf_auto_explanation e; gf_status status;
+    if (!m || !m->member_count || !x || !groups || !n || !out || !phi || !scratch) return GF_INVALID_ARGUMENT;
+    if (nx != m->features || (m->classes && label >= m->classes)) return GF_DIMENSION_MISMATCH;
+    TRY(gf_auto_explain_scratch(m, n, &need)); if (ns < need) return GF_BUFFER_TOO_SMALL;
+    for (i = 0; i < nx; ++i) if (isinf(x[i]) || groups[i] >= n) return GF_INVALID_ARGUMENT;
+    known = (unsigned char *)scratch; values = scratch+n; scratch = values+(n <= EXACT_GROUPS ? (size_t)1 << n : n);
+    memset(known, 0, n); TRY(partial(m, x, label, groups, known, scratch, &base)); memset(known, 1, n); TRY(partial(m, x, label, groups, known, scratch, &full));
+    e.base = base; e.value = full; e.exact = n <= EXACT_GROUPS; for (i = 0; i < n; ++i) phi[i] = 0;
+    if (e.exact) {
+        size_t set, sets = (size_t)1 << n; double weight[EXACT_GROUPS];
+        for (set = 0; set < sets; ++set) { for (i = 0; i < n; ++i) known[i] = (unsigned char)(set >> i & 1); TRY(partial(m, x, label, groups, known, scratch, &values[set])); }
+        for (i = 0; i < n; ++i) { weight[i] = 1/(double)n; for (k = 1; k <= i; ++k) weight[i] *= (double)k/(double)(n-k); }
+        for (set = 0; set < sets; ++set) { size_t size = 0; for (i = 0; i < n; ++i) size += set >> i & 1; for (i = 0; i < n; ++i) if (!(set >> i & 1)) phi[i] += weight[size]*(values[set | (size_t)1 << i]-values[set]); }
+    } else {
+        gf_random g; size_t t; gf_random_init(&g, 1); order = (size_t *)(void *)values; for (i = 0; i < n; ++i) order[i] = i;
+        for (t = 0; t < 64; ++t) { double before = base;
+            if (t%2 == 0) gf_random_shuffle(&g, order, n); else for (i = 0; i < n/2; ++i) { size_t tmp = order[i]; order[i] = order[n-1-i]; order[n-1-i] = tmp; }
+            memset(known, 0, n); for (k = 0; k < n; ++k) { double now = full; known[order[k]] = 1; if (k+1 < n) TRY(partial(m, x, label, groups, known, scratch, &now)); phi[order[k]] += (now-before)/64; before = now; } }
+    }
+    *out = e; return GF_OK;
 }
