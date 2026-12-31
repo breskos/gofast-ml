@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-/* Unicode tables are generated from Go's Unicode package; see licenses/go-unicode.txt. */
+/* Unicode tables are generated from Go's Unicode package; see licenses/go.txt. */
 #include "gofast/encoder.h"
 #include <math.h>
 #include <string.h>

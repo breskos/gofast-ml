@@ -6,4 +6,4 @@ https://github.com/breskos/gopher-learn
 
 Unicode property and lowercase tables are generated from the Go standard
 library unicode package. Copyright 2009 The Go Authors. The applicable
-BSD-style license is reproduced in licenses/go-unicode.txt.
+BSD-style license is reproduced in licenses/go.txt.

@@ -259,4 +259,4 @@ and gates. Speed, memory use and accuracy must be measured on target devices.
 
 Apache-2.0. The generated Unicode data carries the Go project's BSD-style
 license; see [LICENSE](LICENSE), [NOTICE](NOTICE), and
-[licenses/go-unicode.txt](licenses/go-unicode.txt).
+[licenses/go.txt](licenses/go.txt).
