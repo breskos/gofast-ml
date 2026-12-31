@@ -33,11 +33,27 @@ COVERAGE = $(BUILD)/coverage
 COVERAGE_BINARIES = $(COVERAGE)/$(notdir $(firstword $(TESTS))) \
 	$(patsubst $(BUILD)/%,-object=$(COVERAGE)/%,$(wordlist 2,999,$(TESTS)) $(OBJECTS))
 
-.PHONY: all test examples sanitize coverage coverage-report clean
+.PHONY: all test cli check-cli bench install examples sanitize coverage coverage-report clean
 .SECONDARY:
 all: $(BUILD)/libgofast.a
 
-$(BUILD) $(BUILD)/examples:
+# The command needs POSIX for its clock and its HTTP server.
+CLI_OBJECTS = $(patsubst cli/%.c,$(BUILD)/cli/%.o,$(sort $(wildcard cli/*.c)))
+$(BUILD)/cli/%.o: cli/%.c | $(BUILD)/cli
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLOAT) $(WARN) $(DEPFLAGS) -c $< -o $@
+$(BUILD)/gofast: $(CLI_OBJECTS) $(BUILD)/libgofast.a
+	$(CC) $(CFLAGS) $(CLI_OBJECTS) $(BUILD)/libgofast.a -lm -o $@
+cli: $(BUILD)/gofast
+check-cli: $(BUILD)/gofast
+	sh tests/cli.sh $(BUILD)/gofast
+PREFIX ?= /usr/local
+install: $(BUILD)/gofast $(BUILD)/libgofast.a
+	mkdir -p $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/lib $(DESTDIR)$(PREFIX)/include/gofast
+	cp $(BUILD)/gofast $(DESTDIR)$(PREFIX)/bin/
+	cp $(BUILD)/libgofast.a $(DESTDIR)$(PREFIX)/lib/
+	cp include/gofast/*.h $(DESTDIR)$(PREFIX)/include/gofast/
+
+$(BUILD) $(BUILD)/examples $(BUILD)/cli:
 	mkdir -p $@
 $(BUILD)/%.o: src/%.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLOAT) $(WARN) $(DEPFLAGS) -c $< -o $@
@@ -72,4 +88,4 @@ coverage: coverage-report $(BUILD)/check_coverage
 clean:
 	rm -rf $(BUILD)
 
--include $(wildcard $(BUILD)/*.d) $(wildcard $(BUILD)/examples/*.d)
+-include $(wildcard $(BUILD)/*.d) $(wildcard $(BUILD)/examples/*.d) $(wildcard $(BUILD)/cli/*.d)
