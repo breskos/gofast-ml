@@ -79,6 +79,11 @@ static void encode(const gf_auto_member *m, const double *x, double *out) {
         *out++ = ((isnan(x[f]) ? m->fill[f] : x[f])-m->mean[f])*m->factor[f]; if (m->indicator[f]) *out++ = isnan(x[f]);
     }
 }
+gf_status gf_auto_member_encode(const gf_auto_member *m, const double *x, size_t n, double *out, size_t count) {
+    if (!m || !x || !out) return GF_INVALID_ARGUMENT;
+    if (n < m->inputs || count != m->width) return GF_DIMENSION_MISMATCH;
+    encode(m, x, out); return GF_OK;
+}
 size_t gf_auto_member_scratch(const gf_auto_member *m) {
     size_t i, n = m->width; if (m->learner == GF_AUTO_NETWORK) for (i = 0; i < m->network.count; ++i) n += m->network.layers[i].outputs;
     return n;

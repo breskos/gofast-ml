@@ -3,6 +3,7 @@
 #define GOFAST_RECORDS_H
 #include "gofast/auto_fit.h"
 #include "gofast/explain.h"
+#include "gofast/onnx.h"
 #include "gofast/schema.h"
 #ifdef __cplusplus
 extern "C" {
@@ -102,6 +103,20 @@ size_t gf_records_text_scratch(const gf_text_span *cells, size_t count);
 gf_status gf_records_predict(const gf_records_model *model, const gf_records_history *history, const gf_text_span *cells, size_t count,
                              double *scores, size_t score_count, gf_records_prediction *prediction,
                              double *scratch, size_t scratch_count, char *text, size_t text_count);
+/* The input columns as numbers, NaN where missing: model.features doubles,
+ * then those that a member of the model computes from them. scratch as for
+ * gf_records_predict. */
+gf_status gf_records_features(const gf_records_model *model, const gf_records_history *history, const gf_text_span *cells, size_t count,
+                              double *features, size_t feature_count, double *scratch, size_t scratch_count, char *text, size_t text_count);
+gf_status gf_auto_member_encode(const gf_auto_member *member, const double *features, size_t feature_count, double *output, size_t output_count);
+/* A model read with gf_onnx_read, as a model on raw records with numbers:
+ * names has one entry per input and one for the target, which is the last.
+ * background, when not NULL, has those fields and holds records like the
+ * training data; explanations compare with their average, otherwise with 0.
+ * The result does not borrow the arguments, except for the network weights
+ * and trees of model. */
+gf_status gf_records_import(const gf_onnx_model *model, const gf_label *names, const gf_records *background,
+                            void *memory, size_t bytes, gf_records_model *result);
 /* Contributions of the inputs and lags to a prediction, see gf_auto_explain. */
 gf_status gf_records_explain_scratch(const gf_records_model *model, size_t *doubles);
 gf_status gf_records_explain(const gf_records_model *model, const gf_records_history *history, const gf_text_span *cells, size_t count,

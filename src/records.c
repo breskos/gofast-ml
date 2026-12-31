@@ -376,6 +376,11 @@ static gf_status features_of(const gf_records_model *m, const gf_records_history
     }
     return GF_OK;
 }
+gf_status gf_records_features(const gf_records_model *m, const gf_records_history *h, const gf_text_span *cells, size_t count, double *x, size_t nx, double *scratch, size_t n, char *text, size_t nt) {
+    if (!m || !cells || !x || !scratch || !text) return GF_INVALID_ARGUMENT;
+    if (nx != m->model.features) return GF_DIMENSION_MISMATCH;
+    return n < WIDE ? GF_BUFFER_TOO_SMALL : features_of(m, h, cells, count, x, scratch, text, nt);
+}
 gf_status gf_records_predict(const gf_records_model *m, const gf_records_history *h, const gf_text_span *cells, size_t count, double *scores, size_t ns, gf_records_prediction *out, double *scratch, size_t n, char *text, size_t nt) {
     gf_records_prediction p; size_t label = 0; gf_status status; if (!m || !cells || !scores || !out || !scratch || !text) return GF_INVALID_ARGUMENT;
     if (n < m->scratch_doubles) return GF_BUFFER_TOO_SMALL;
@@ -418,4 +423,22 @@ gf_status gf_records_importance(const gf_records_model *m, const gf_records *d, 
     if (n < m->scratch_doubles+(m->label_count ? m->label_count : 1)) return GF_BUFFER_TOO_SMALL;
     u.m = m; u.d = d; u.row = row; u.scratch = scratch; u.n = n; u.text = text; u.nt = nt; if (!repeats) repeats = 5;
     return gf_permutation_importance(m->input_count, d->rows, repeats, m->label_count > 0, seed, importance_score, &u, result, m->input_count, drops, m->input_count*repeats, indices, d->rows);
+}
+/* ---- models of other tools ---- */
+gf_status gf_records_import(const gf_onnx_model *o, const gf_label *names, const gf_records *background, void *memory, size_t bytes, gf_records_model *result) {
+    arena block, *a = &block; gf_records_model m; gf_auto_member *member; gf_records_input *inputs; gf_label *own, *labels; size_t n, i, j, *groups, *codes; double *fill, *mean, *factor, *average; unsigned char *indicator; char *text; gf_status status;
+    if (!o || !o->inputs || !names || !memory || !result || (background && (!background->cells || !background->rows))) return GF_INVALID_ARGUMENT;
+    n = o->inputs; if (background && background->fields != n+1) return GF_DIMENSION_MISMATCH;
+    if (o->kind == GF_ONNX_NETWORK && !o->classes && o->outputs != 1) return GF_INVALID_FORMAT; /* several values */
+    a->base = (unsigned char *)memory; a->low = 0; a->high = bytes/sizeof(unit)*sizeof(unit); memset(&m, 0, sizeof m);
+    NEW(own, n+1); for (i = 0; i <= n; ++i) { if (!names[i].data || !names[i].length) return GF_INVALID_ARGUMENT; for (j = 0; j < i; ++j) if (names[j].length == names[i].length && !memcmp(names[j].data, names[i].data, names[i].length)) return GF_INVALID_ARGUMENT; NEW(text, names[i].length); memcpy(text, names[i].data, names[i].length); own[i].data = text; own[i].length = names[i].length; }
+    if (o->classes) { NEW(labels, o->classes); for (i = 0; i < o->classes; ++i) { char digits[24]; size_t k = 0, v = i; if (o->labels) { NEW(text, o->labels[i].length+1); memcpy(text, o->labels[i].data, o->labels[i].length); labels[i].length = o->labels[i].length; } else { do { digits[k++] = (char)('0'+v%10); v /= 10; } while (v); NEW(text, k); for (j = 0; j < k; ++j) text[j] = digits[k-1-j]; labels[i].length = k; } labels[i].data = text; } m.labels = labels; m.label_count = o->classes; }
+    NEW(inputs, n); memset(inputs, 0, n*sizeof *inputs); NEW(groups, n); for (i = 0; i < n; ++i) { inputs[i].field = inputs[i].at = groups[i] = i; inputs[i].encoding = GF_ENCODING_NUMBER; TRY(gf_records_bind(&inputs[i])); }
+    m.names = own; m.field_count = n+1; m.target = n; m.time = m.entity = NONE; m.inputs = inputs; m.input_count = m.group_count = n; m.groups = groups;
+    NEW(fill, n); NEW(mean, n); NEW(factor, n); NEW(codes, n); NEW(indicator, n); NEW(average, n); memset(fill, 0, n*sizeof *fill); memset(mean, 0, n*sizeof *mean); memset(codes, 0, n*sizeof *codes); memset(indicator, 0, n); memset(average, 0, n*sizeof *average); for (i = 0; i < n; ++i) factor[i] = 1;
+    member = m.model.members; m.model.features = n; m.model.classes = o->classes; m.model.member_count = 1; member->inputs = member->width = n; member->fill = fill; member->mean = mean; member->factor = factor; member->codes = codes; member->indicator = indicator; member->average = average; member->target_scale = 1;
+    if (o->kind == GF_ONNX_TREES) { member->learner = GF_AUTO_TREES; member->native = 1; member->trees = o->trees; } else { member->learner = GF_AUTO_NETWORK; member->network = o->network; }
+    m.model.scratch_doubles = gf_auto_member_scratch(member)+2*(o->classes ? o->classes : 1); m.scratch_doubles = n+WIDE+m.model.scratch_doubles;
+    if (background) for (j = 0; j < n; ++j) { size_t seen = 0; double sum = 0, v; for (i = 0; i < background->rows; ++i) { gf_text_span c = trim(background->cells[i*(n+1)+j]); int missing; TRY(gf_text_is_missing_utf8(c.data, c.length, &missing)); if (missing) continue; TRY(gf_parse_float(c.data, c.length, &v)); sum += (v-sum)/(double)++seen; } average[j] = fill[j] = sum; }
+    m.model.bytes = m.bytes = a->low; *result = m; return GF_OK;
 }

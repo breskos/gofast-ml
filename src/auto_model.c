@@ -35,6 +35,7 @@ static void walk_network(gf_archive *a, gf_dense_network *net, size_t width, siz
         gf_dense_layer l; int activation; const double *w, *b; memset(&l, 0, sizeof l); if (!a->reading) l = layers[i];
         activation = (int)l.activation; gf_archive_size(a, &l.outputs, LIMIT); gf_archive_int(a, &activation, 32); l.activation = (gf_activation)activation; l.inputs = in; in = l.outputs; *largest += in;
         if (!in) gf_archive_fail(a, GF_INVALID_FORMAT);
+        { int norm = l.gain != NULL; const double *gain = l.gain, *shift = l.shift; gf_archive_int(a, &norm, i+1 < net->count); if (norm) { gf_archive_doubles(a, &gain, l.outputs, 0); gf_archive_doubles(a, &shift, l.outputs, 0); l.gain = (double *)(uintptr_t)gain; l.shift = (double *)(uintptr_t)shift; } }
         w = l.weights; b = l.biases; gf_archive_doubles(a, &w, product(a, l.inputs, l.outputs), 0); gf_archive_doubles(a, &b, l.outputs, 0); l.weights = (double *)(uintptr_t)w; l.biases = (double *)(uintptr_t)b; if (a->reading && layers) layers[i] = l;
     }
     if (a->status == GF_OK && a->reading) { size_t p, t; if (in != outputs || (layers && gf_dense_requirements(net, &p, &t) != GF_OK)) gf_archive_fail(a, GF_INVALID_FORMAT); }
