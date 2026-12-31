@@ -1,0 +1,23 @@
+# Files of automatically chosen models
+
+`gf_auto_model_write` saves a model on numbers and `gf_records_write` a model on raw records with its whole preprocessing. The formats are binary and little-endian; both start with 8 bytes of magic and end with the CRC-32 (IEEE) of everything before it. A reader refuses a file with a wrong checksum, sizes that do not fit, children of a tree node that do not lie behind it, numbers that are not finite, or bytes left over. Reading allocates nothing: `gf_auto_model_open` and `gf_records_open` check a file and report the memory that the model needs.
+
+Sizes are unsigned 64-bit numbers, flags and enumerations one byte, node fields 32 bits, values IEEE 754 binary64. An array has no length of its own; the sizes before it say how long it is. A text is a size and its bytes.
+
+## `GFAUTO1\n`
+
+| Part | Content |
+| --- | --- |
+| header | features, classes (0 for values), number of members (1 to 3) |
+| each member | learner, native flag, input columns, encoded width; unless native: fill, mean, factor, codes and indicator per column; averages of the encoded features; mean and scale of the target; then the learner |
+| linear | weights by class, biases |
+| trees | base, loss, quantile, best loss, number of trees; per tree the counts, nodes and category codes |
+| network | number of layers; per layer outputs, activation, normalization flag, gain and shift, weights, biases |
+| with several members | stacking flag, then the weights of the vote or the coefficients of the stack |
+| end | calibration, threshold, interval |
+
+## `GFRECS1\n`
+
+The fields of the record with their names, the target, the columns for time and series, the class names, the lags and window of the target, and for every input its field, encoding, width, detected format and vocabulary. The content of a `GFAUTO1` file follows, without its magic and checksum.
+
+A new version of a format gets a new magic; files are not converted.

@@ -60,7 +60,8 @@ int main(void) {
       { gf_records_history h; size_t need, field, lag, window; void *past; double with = 0, without = 0; size_t inside = 0; CHECK_OK(gf_records_history_memory(&m, 2, &need)); past = malloc(need); CHECK(past); CHECK_OK(gf_records_history_init(&h, &m, 2, past, need));
         for (i = 0; i < ROWS; ++i) { if (i >= KEEP) { p = predict(&m, &h, i, 3, scores); with += (p.value-truth[i])*(p.value-truth[i])/(ROWS-KEEP); inside += truth[i] >= p.low && truth[i] <= p.high; CHECK(p.has_interval == r.search.has_interval); p = predict(&m, NULL, i, 3, scores); without += (p.value-truth[i])*(p.value-truth[i])/(ROWS-KEEP); } CHECK_OK(gf_records_history_add(&h, &m, d.cells+i*3, 3, truth[i])); }
         printf("  RMSE %.3f with history, %.3f without, interval held %.2f\n", sqrt(with), sqrt(without), (double)inside/(ROWS-KEEP)); CHECK(sqrt(with) < .7*sqrt(without)); snprintf(cells[0][1], WIDTH, "west"); d = table(ROWS, 3); CHECK_STATUS(gf_records_history_add(&h, &m, d.cells, 3, 1), GF_BUFFER_TOO_SMALL);
-        for (j = 0; j < m.group_count; ++j) CHECK_OK(gf_records_group(&m, j, &field, &lag, &window)); CHECK(field == 2 && window == 7); free(past); } free(memory); }
+        for (j = 0; j < m.group_count; ++j) CHECK_OK(gf_records_group(&m, j, &field, &lag, &window));
+        CHECK(field == 2 && window == 7); free(past); } free(memory); }
     snprintf(cells[5][2], WIDTH, "none"); d = table(KEEP, 3); CHECK_STATUS(fit(&d, &c, &memory, &m, &r), GF_INVALID_FORMAT); CHECK(r.error_row == 5 && r.error_field == 2); free(memory); c.target = "nothing"; CHECK_STATUS(fit(&d, &c, &memory, &m, &r), GF_INVALID_ARGUMENT); free(memory);
     free(scratch); puts("raw record tests passed"); return 0;
 }

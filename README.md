@@ -19,15 +19,22 @@ Verified:
 - Stratified splits and folds, cross-validated search for linear models, and permutation feature importance
 - Online trees: Hoeffding trees and adaptive random forests that learn one sample at a time with bounded memory and replace a tree after a drift, with drift detection by ADWIN and Page-Hinkley
 - Anomaly detection in a stream: Half-Space Trees that learn one record at a time with bounded memory
-- Automatic model choice for tables of numbers: linear models, trees, networks and their ensembles compete on the same folds, with missing values, categories, class weights for a rare class, folds in time order, calibrated probabilities and a decision threshold; the best fit for accuracy, size, speed or simplicity wins
 - A production online learning service for networks and forests: delayed feedback and corrections by event ID, experience replay, outlier filter, drift reaction, exploration, guardrail with automatic rollback, version history and saved state
 
-Implemented, but not verified yet:
+Tested on data with a known structure and by round trips, without reference results:
+
+- Automatic model choice from raw records or numbers: the kind of every column is detected, encodings are compared, and linear models, trees, networks and their ensembles compete on the same folds, with missing values, categories, class weights for a rare class, folds in time order, lags, tuning, calibration, intervals and a decision threshold; the best fit for accuracy, size, speed or simplicity wins
+- Shapley values for any chosen model, and files that hold a model with its whole preprocessing
+- ONNX: export of single learners and chosen models, import of tabular models in the form that converters for PyTorch, scikit-learn, LightGBM and XGBoost write
+- A training doctor for networks, and repeated training that keeps the best
+- The [`gofast` command](docs/cli.md): automatic choice, training, evaluation, prediction and explanations on CSV files, an HTTP server that can keep learning, a stream comparison and HTML reports
+
+Implemented, but only partly tested:
 
 - Online learning steps with prequential evaluation and sample memory
 - Raw records: CSV and LIBSVM, dates, durations, units, coordinates, IP addresses and levels hidden in text, encoders with Unicode, and a pipeline from records to predictions
-- Time series features and prediction intervals
-- JSON persistence for models, scalers and optimizers, float32 networks in the `GLN1` format, and ONNX export
+- Time series features and quantile intervals
+- JSON persistence for models, scalers and optimizers, and float32 networks in the `GLN1` format
 
 ## Install
 
@@ -36,13 +43,22 @@ git clone https://github.com/breskos/gofast-ml
 cd gofast-ml
 make                 # build/libgofast.a
 make HOSTED=0        # build/embedded/libgofast.a, without parsers, JSON and raw records
+make cli             # build/gofast, the command line program (POSIX)
 ```
 
 Or with CMake: `cmake -S . -B build && cmake --build build`, and `-DGOFAST_HOSTED=OFF` for the embedded profile. Include the headers from `include` and link `libgofast` and, where the platform needs it, `libm`.
 
 ## Quickstart
 
-Fit a linear regression. Every function that needs working memory has a query for its size:
+On the command line, with generated orders whose dates, prices and weights hide in text:
+
+```sh
+./build/gofast try orders -save orders.csv -out orders.gf   # compares encodings and models
+./build/gofast predict orders.gf orders.csv -comma ';'      # predictions as CSV
+./build/gofast serve orders.gf                              # the same over HTTP
+```
+
+In C, fit a linear regression. Every function that needs working memory has a query for its size:
 
 ```c
 #include <gofast/linear.h>
@@ -86,7 +102,7 @@ gf_status choose(const double *inputs, const double *targets, size_t rows, size_
 }
 ```
 
-The report lists every candidate with its score, size and latency, and why it was or was not chosen.
+The report lists every candidate with its score, size and latency, and why it was or was not chosen. For records of text, such as the rows of a CSV file, `gf_records_fit` in [`records.h`](include/gofast/records.h) does the same and chooses the encoding of every column as well.
 
 ## Embedded systems
 
@@ -105,7 +121,7 @@ int classify(const void *model, size_t size, const float input[2], size_t *label
 }
 ```
 
-The embedded profile still needs the memory and math functions of the C library. It has not been measured on a microcontroller yet.
+The embedded profile still needs the memory and math functions of the C library. `make embedded-size` compiles it for a Cortex-M4 and prints the code size of every module: 2 KB for the module above, 260 KB for everything. It has not run on a microcontroller yet.
 
 ## Headers
 
@@ -118,6 +134,8 @@ The embedded profile still needs the memory and math functions of the C library.
 | [`cluster.h`](include/gofast/cluster.h), [`pca.h`](include/gofast/pca.h) | k-means clustering and principal component analysis |
 | [`evaluation.h`](include/gofast/evaluation.h), [`calibration.h`](include/gofast/calibration.h) | Metrics, calibration and decision thresholds |
 | [`split.h`](include/gofast/split.h), [`tune.h`](include/gofast/tune.h), [`auto_fit.h`](include/gofast/auto_fit.h), [`auto.h`](include/gofast/auto.h), [`ensemble.h`](include/gofast/ensemble.h) | Splits and folds, search, automatic model choice, voting and stacking |
+| [`records.h`](include/gofast/records.h) | Automatic model choice from raw records, with explanations and files |
+| [`doctor.h`](include/gofast/doctor.h) | Training doctor, repeated training |
 | [`explain.h`](include/gofast/explain.h), [`interval.h`](include/gofast/interval.h) | Permutation feature importance, prediction intervals |
 | [`hoeffding.h`](include/gofast/hoeffding.h) | Decision trees and adaptive random forests that learn from a stream |
 | [`drift.h`](include/gofast/drift.h), [`anomaly.h`](include/gofast/anomaly.h) | Concept drift detection, anomaly detection with Half-Space Trees |
@@ -126,14 +144,15 @@ The embedded profile still needs the memory and math functions of the C library.
 | [`csv.h`](include/gofast/csv.h), [`parse.h`](include/gofast/parse.h), [`encoder.h`](include/gofast/encoder.h), [`scaler.h`](include/gofast/scaler.h) | Loaders, encoders and scaling |
 | [`formatted.h`](include/gofast/formatted.h), [`datetime.h`](include/gofast/datetime.h), [`ordinal.h`](include/gofast/ordinal.h), [`ip.h`](include/gofast/ip.h), [`structured.h`](include/gofast/structured.h) | Values hidden in text |
 | [`schema.h`](include/gofast/schema.h), [`pipeline.h`](include/gofast/pipeline.h), [`model.h`](include/gofast/model.h) | Raw records in, predictions out |
-| [`persist.h`](include/gofast/persist.h), [`onnx.h`](include/gofast/onnx.h) | JSON persistence, ONNX export |
+| [`persist.h`](include/gofast/persist.h), [`onnx.h`](include/gofast/onnx.h) | JSON persistence, ONNX export and import |
 | [`random.h`](include/gofast/random.h) | Reproducible random streams |
 
 ## Documentation
 
+- [The `gofast` command](docs/cli.md)
 - [Implementation status](docs/implementation-status.md): what is verified, what is missing, quality gates
 - [Reference data](tests/fixtures/README.md): where the expected results of the tests come from
-- File formats: [events](docs/event-state.md), [raw linear models](docs/raw-linear-state.md), [raw logistic models](docs/raw-logistic-state.md), [models](docs/model-json.md)
+- File formats: [events](docs/event-state.md), [raw linear models](docs/raw-linear-state.md), [raw logistic models](docs/raw-logistic-state.md), [raw models](docs/model-json.md), [chosen models](docs/auto-model.md), [ONNX](docs/onnx-import.md)
 - Examples: [online service](examples/online_service.c), [raw records](examples/raw_records.c); build them with `make examples`
 - [Contributing](CONTRIBUTING.md), [changelog](CHANGELOG.md), [security policy](SECURITY.md)
 

@@ -314,7 +314,8 @@ static gf_status calibrate(search *s, size_t winner, gf_auto_fit_report *r, gf_c
     for (kind = 0; kind < 2; ++kind) {
         double loss;
         for (f = 0; f < s->c.folds; ++f) { size_t inner = a->low; gf_calibration c; status = fit_calibration(s, oof, rows, n, f, (gf_calibration_kind)kind, &c); if (status == GF_END) { a->low = inner; continue; } if (status != GF_OK) return status;
-            for (i = 0; i < n; ++i) if (s->fold_of[rows[i]] == f) TRY(gf_calibration_apply(&c, oof+rows[i]*k, k, fitted[kind]+rows[i]*k, k, 0, 0, &label)); a->low = inner; }
+            for (i = 0; i < n; ++i) if (s->fold_of[rows[i]] == f) TRY(gf_calibration_apply(&c, oof+rows[i]*k, k, fitted[kind]+rows[i]*k, k, 0, 0, &label));
+            a->low = inner; }
         loss = score_rows(s, fitted[kind], used, m, GF_AUTO_SCORE_LOG_LOSS); if (kind) r->loss_isotonic = loss; else r->loss_platt = loss;
         if (loss < best) { best = loss; pick = kind; }
     }

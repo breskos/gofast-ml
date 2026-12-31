@@ -15,9 +15,9 @@ Until v1.0.0 minor versions may change the API; every breaking change is listed 
 | v0.3.0 | Trees, in batches and online | in progress |
 | v0.4.0 | Automatic model choice and ensembles | in progress |
 | v0.5.0 | Production online learning | done, needs a release |
-| v0.6.0 | Explanations, intervals and ONNX import | planned |
-| v0.7.0 | Command line and tools | planned |
-| v0.8.0 | Embedded systems | planned |
+| v0.6.0 | Explanations, intervals and ONNX import | in progress |
+| v0.7.0 | Command line and tools | in progress |
+| v0.8.0 | Embedded systems | in progress |
 | v1.0.0 | Stable API | planned |
 
 What exists of the features of each gopher-learn release is in [docs/reference-releases.md](docs/reference-releases.md).
@@ -43,8 +43,8 @@ What exists of the features of each gopher-learn release is in [docs/reference-r
 ## v0.4.0 — Automatic model choice and ensembles
 
 - Cross-validated choice for tables of numbers with preprocessing fitted inside each fold, and a report that explains it: done
-- The same from raw records, with the encoding chosen per column, lag features and tuning of the winner
-- Files for chosen models and ensembles
+- The same from raw records, with the encoding chosen per column, lag features and tuning of the winner: done
+- Files for chosen models and ensembles: done
 
 ## v0.5.0 — Production online learning
 
@@ -53,18 +53,21 @@ What exists of the features of each gopher-learn release is in [docs/reference-r
 
 ## v0.6.0 — Explanations, intervals and ONNX import
 
-- Contributions and intervals for models on raw records
-- ONNX import of the documented subset, and exported models checked in a runtime
+- Contributions and intervals for models on raw records: done
+- ONNX import of the documented subset: done
+- Exported models checked in ONNX Runtime
 
 ## v0.7.0 — Command line and tools
 
-- Train, evaluate, predict and serve from the command line
-- HTML report, training doctor and stream simulator
+- Train, evaluate, predict and serve from the command line: done
+- HTML report, training doctor and stream simulator: done
+- Online forests on raw records, for `train` and `serve -learn`
 
 ## v0.8.0 — Embedded systems
 
 - Builds and tests on real toolchains and devices
-- Measured latency, memory and binary size, and benchmarks of training and prediction
+- Code size per module, and benchmarks of training and prediction: done
+- Measured latency and memory on a device
 
 ## v1.0.0 — Stable API
 
