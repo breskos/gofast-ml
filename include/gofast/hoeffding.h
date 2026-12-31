@@ -1,165 +1,142 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #ifndef GOFAST_HOEFFDING_H
 #define GOFAST_HOEFFDING_H
-#include "gofast/gofast.h"
 #include "gofast/drift.h"
+#include "gofast/random.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* Bounded histogram primitives for streaming Hoeffding trees. These are not
- * a complete tree or forest. All arrays are caller-owned and distinct. */
+/* Decision trees that learn from a stream, one sample at a time, in bounded
+ * memory. A leaf splits once the Hoeffding bound shows that its best split
+ * would also be the best on infinite data. The split candidates come from the
+ * first grace samples and are spread anew over the values of every child.
+ * Equal settings, seeds and samples give the trees of gopher-learn. */
 typedef enum { GF_HOEFFDING_CLASSIFICATION, GF_HOEFFDING_REGRESSION } gf_hoeffding_task;
+/* What a leaf predicts: ADAPTIVE uses the leaf model (Naive Bayes, or a linear
+ * model for regression) while it makes fewer errors than the class
+ * distribution or mean; MEAN and MODEL always use one of them. */
+typedef enum { GF_HOEFFDING_ADAPTIVE, GF_HOEFFDING_MEAN, GF_HOEFFDING_MODEL } gf_hoeffding_leaf_mode;
+/* Zero selects the default in parentheses. */
 typedef struct {
     gf_hoeffding_task task;
-    size_t classes, edge_count;
-    const double *edges;
-    double *counts;
+    size_t features, classes;  /* classes is 0 for regression */
+    size_t grace;              /* samples between two attempts to split (200) */
+    size_t bins;               /* bins per feature and leaf, 2 to 4096 (32) */
+    size_t max_depth;          /* 1 to 1000 (20) */
+    size_t max_leaves;         /* bounds the memory (1000) */
+    double delta;              /* confidence of a split is 1-delta (1e-7) */
+    double tie;                /* split close candidates below this bound (0.05) */
+    double min_branch;         /* least share of the weight per side (0.01) */
+    double learning_rate;      /* of the linear leaf models (0.1) */
+    gf_hoeffding_leaf_mode leaf_mode;
+    size_t split_features;     /* random features per leaf; 0 means all */
+    uint64_t seed;
+} gf_hoeffding_config;
+
+typedef struct { double weight, mean, m2; } gf_hoeffding_moments;
+typedef struct {
+    size_t feature, edge_count;
+    int discrete;              /* every value has a bin of its own */
+    double min, max;           /* infinite while no value was seen */
+    double *edges, *counts, *totals;
 } gf_hoeffding_histogram;
-typedef struct { size_t cut; double threshold, merit; } gf_hoeffding_split;
-/* Select at most bins-1 quantile edges using finite input values. scratch
- * needs rows doubles, edges needs bins-1 doubles. Input and outputs cannot
- * overlap. discrete is true if the number of unique values fits into bins. */
-gf_status gf_hoeffding_quantile_edges(const double *values, size_t rows, size_t bins,
-                                       double *scratch, size_t scratch_count,
-                                       double *edges, size_t edge_capacity,
-                                       size_t *edge_count, int *discrete);
-/* Counts needs (edge_count+1)*classes doubles for classification and three
- * doubles per bin for regression. Initialized to zero. Edges are strictly
- * increasing; bin b covers edges[b-1] < value <= edges[b]. */
-gf_status gf_hoeffding_histogram_init(gf_hoeffding_histogram *histogram,
-                                       gf_hoeffding_task task, size_t classes,
-                                       const double *edges, size_t edge_count,
-                                       double *counts, size_t count_capacity);
-gf_status gf_hoeffding_histogram_add(gf_hoeffding_histogram *histogram, double feature,
-                                      size_t class_index, double target, double weight);
-/* Find the best information-gain or variance-reduction candidate. scratch
- * needs 2*classes doubles for classification and is unused for regression.
- * found=0 when there is no eligible split. min_branch is in (0,0.5). */
-gf_status gf_hoeffding_histogram_best(const gf_hoeffding_histogram *histogram,
-                                       double min_branch, double *scratch, size_t scratch_count,
-                                       gf_hoeffding_split *split, int *found);
-/* Decision for a candidate versus the second-best merit (including no split).
- * sample_count is the leaf sample count, not the summed sample weights. */
-gf_status gf_hoeffding_should_split(gf_hoeffding_task task, size_t classes,
-                                     size_t sample_count, double delta, double tie,
-                                     double best, double second, int *split);
-/* Fixed-edge, mean-leaf streaming tree. This bounded subset uses a shared
- * set of precomputed edges per feature; it does not yet implement adaptive
- * regression model leaves, dynamic child edges, or reference persistence. Split feature
- * subsets are chosen deterministically per node from feature_seed; this is
- * not gopher-learn’s Go random stream. */
-typedef enum { GF_HOEFFDING_MEAN, GF_HOEFFDING_BAYES, GF_HOEFFDING_ADAPTIVE } gf_hoeffding_leaf_mode;
 typedef struct {
-    size_t left, right, feature, depth, count, since_split;
-    double threshold, mean_error, model_error;
+    size_t count, since_split, histogram_count;
+    double mean_error, model_error, bias;
+    double *stats;             /* weight per class, or weight, sum, sum of squares */
+    double *weights;           /* linear model of a regression leaf */
+    gf_hoeffding_histogram *histograms;
+} gf_hoeffding_leaf;
+#define GF_HOEFFDING_SPLIT SIZE_MAX
+typedef struct {
+    size_t left, right, feature, depth;
+    size_t leaf;               /* index into leaves, or GF_HOEFFDING_SPLIT */
+    double threshold;
 } gf_hoeffding_node;
+/* Memory of a tree or forest. The requirement functions fill in the counts;
+ * the caller provides distinct arrays of at least these sizes, which must stay
+ * alive and unmoved as long as the tree or forest. */
 typedef struct {
-    gf_hoeffding_task task;
-    size_t features, classes, edges_per_feature, max_nodes, max_depth, grace;
-    size_t split_features; /* zero means all */
-    uint64_t feature_seed;
-    gf_hoeffding_leaf_mode leaf_mode; /* Bayes/adaptive classification only */
-    double delta, tie, min_branch;
-} gf_hoeffding_tree_config;
+    gf_hoeffding_node *nodes; size_t node_count;
+    gf_hoeffding_leaf *leaves; size_t leaf_count;
+    gf_hoeffding_histogram *histograms; size_t histogram_count;
+    double *doubles; size_t double_count;
+    size_t *indices; size_t index_count;
+} gf_hoeffding_storage;
+/* Read-only for callers. Do not copy a tree: it points into its storage. */
 typedef struct {
-    gf_hoeffding_tree_config config;
-    gf_hoeffding_node *nodes;
-    const double *edges;
-    const size_t *feature_edge_counts; /* NULL means all slots are used */
-    double *counts, *totals;
-    size_t node_count;
+    gf_hoeffding_config config;
+    gf_hoeffding_node *nodes; size_t node_count;
+    gf_hoeffding_leaf *leaves; size_t leaf_count, spare_leaf;
+    gf_hoeffding_moments *inputs, target;
+    double *edges; size_t *edge_counts, *discrete; int has_edges;
+    double *buffer; size_t buffer_count;
+    uint64_t samples;
+    gf_random random;
+    double *work; size_t *order;
 } gf_hoeffding_tree;
-/* Reports array sizes for exactly max_nodes nodes. Counts are indexed by
- * node, feature, bin and class/statistic; totals by node and class/statistic. */
-gf_status gf_hoeffding_tree_requirements(const gf_hoeffding_tree_config *config,
-                                         size_t *edges, size_t *counts, size_t *totals,
-                                         size_t *scratch);
-gf_status gf_hoeffding_tree_init(gf_hoeffding_tree *tree, const gf_hoeffding_tree_config *config,
-                                 gf_hoeffding_node *nodes, size_t node_capacity,
-                                 const double *edges, size_t edge_count,
-                                 double *counts, size_t count_capacity,
-                                 double *totals, size_t total_capacity);
-/* Variant with an edge count per feature, each at most edges_per_feature.
- * Edges occupy fixed-size feature slots; unused values are ignored. The count
- * array is borrowed and must remain immutable and alive with the tree. */
-gf_status gf_hoeffding_tree_init_variable(gf_hoeffding_tree *tree, const gf_hoeffding_tree_config *config,
-                                           gf_hoeffding_node *nodes, size_t node_capacity,
-                                           const double *edges, size_t edge_count,
-                                           const size_t *feature_edge_counts, size_t feature_count,
-                                           double *counts, size_t count_capacity,
-                                           double *totals, size_t total_capacity);
-/* Fit fixed-capacity quantile edge slots from a row-major feature matrix.
- * scratch needs 2*rows doubles; discrete and feature_edge_counts need one
- * entry per feature. Each edge slot has bins-1 doubles. */
-gf_status gf_hoeffding_quantile_matrix(const double *values, size_t rows, size_t features, size_t bins,
-                                        double *scratch, size_t scratch_count,
-                                        double *edges, size_t edge_capacity,
-                                        size_t *feature_edge_counts, int *discrete, size_t feature_capacity);
-/* Learn a single weighted sample, evaluating a split every grace samples.
- * Mutation is in place; an error can leave partial changes. Scratch must have
- * the capacity reported by requirements. Inputs and storage must not alias. */
+/* Fills in the defaults and checks the values. */
+gf_status gf_hoeffding_config_defaults(gf_hoeffding_config *config);
+gf_status gf_hoeffding_tree_requirements(const gf_hoeffding_config *config, gf_hoeffding_storage *counts);
+gf_status gf_hoeffding_tree_init(gf_hoeffding_tree *tree, const gf_hoeffding_config *config,
+                                 const gf_hoeffding_storage *storage);
+/* Learns a sample as if it came weight times. class_index is used for
+ * classification, target for regression. Invalid input changes nothing. */
 gf_status gf_hoeffding_tree_learn(gf_hoeffding_tree *tree, const double *input, size_t input_count,
-                                  size_t class_index, double target, double weight,
-                                  double *scratch, size_t scratch_count);
-/* Classification uses the configured mean, Bayes or adaptive leaf. Regression
- * returns a mean. An empty mean leaf predicts uniformly or zero. */
+                                  size_t class_index, double target, double weight);
+/* Writes the class probabilities, or one value. Does not change the tree. */
 gf_status gf_hoeffding_tree_predict(const gf_hoeffding_tree *tree, const double *input,
                                     size_t input_count, double *output, size_t output_count);
-/* Classification leaf probabilities from histogram Naive Bayes with Laplace
- * smoothing. This is separate from the mean-leaf prediction and does not
- * enable automatic adaptive-leaf selection. */
-gf_status gf_hoeffding_tree_predict_bayes(const gf_hoeffding_tree *tree, const double *input,
-                                          size_t input_count, double *output, size_t output_count);
-/* Online-bagging ensemble of caller-initialized fixed-edge trees. Member
- * state and trees are caller-owned. This subset does not yet include drift
- * detectors, background trees or automatic replacement. */
-typedef struct { gf_hoeffding_tree *tree; uint64_t seen; double error; } gf_hoeffding_member;
+size_t gf_hoeffding_tree_leaves(const gf_hoeffding_tree *tree);
+size_t gf_hoeffding_tree_depth(const gf_hoeffding_tree *tree);
+/* Copies the state into a tree with storage of its own for the same
+ * configuration; both learn on independently. */
+gf_status gf_hoeffding_tree_copy(gf_hoeffding_tree *destination, const gf_hoeffding_tree *source);
+
+/* Adaptive random forest: trees that see the stream with Poisson weights and
+ * choose splits from random features per leaf. A rising error starts a
+ * background tree, which replaces its tree once the rise is confirmed and it
+ * made fewer errors over at least grace samples. */
 typedef struct {
-    gf_hoeffding_member *members;
-    size_t count;
-    double lambda;
-    uint64_t random_state;
+    gf_hoeffding_config tree;  /* split_features 0 selects the rounded-up root */
+    size_t trees;              /* 1 to 1000 (10) */
+    double lambda;             /* mean Poisson weight, at most 100 (6) */
+    double warning, drift;     /* confidences (0.01, 0.001); negative drift: off */
+    uint64_t clock;            /* values between two drift checks (1) */
+    uint64_t seed;
+} gf_hoeffding_forest_config;
+typedef struct {
+    gf_hoeffding_tree tree, background;
+    gf_adwin warning, drift;
+    double error, background_error, tree_error;
+    uint64_t seen, background_seen;
+    int has_background, pending;
+} gf_hoeffding_member;
+typedef struct {
+    gf_hoeffding_forest_config config;
+    gf_hoeffding_member *members; size_t count;
+    uint64_t samples, replaced;
+    gf_random random;
+    double *work;
 } gf_hoeffding_forest;
-gf_status gf_hoeffding_forest_init(gf_hoeffding_forest *forest, gf_hoeffding_member *members,
-                                   size_t count, double lambda, uint64_t seed);
-/* scratch needs classes doubles for classification or one for regression. */
+gf_status gf_hoeffding_forest_defaults(gf_hoeffding_forest_config *config);
+/* members receives the number of gf_hoeffding_member entries. */
+gf_status gf_hoeffding_forest_requirements(const gf_hoeffding_forest_config *config,
+                                           size_t *members, gf_hoeffding_storage *counts);
+gf_status gf_hoeffding_forest_init(gf_hoeffding_forest *forest, const gf_hoeffding_forest_config *config,
+                                   gf_hoeffding_member *members, size_t member_count,
+                                   const gf_hoeffding_storage *storage);
+/* Test then train: output receives the prediction before learning and may be
+ * NULL with a count of 0, as may replaced, the number of trees replaced. */
+gf_status gf_hoeffding_forest_learn(gf_hoeffding_forest *forest, const double *input, size_t input_count,
+                                    size_t class_index, double target, double weight,
+                                    double *output, size_t output_count, size_t *replaced);
+/* scratch needs one value per class, or one for regression. */
 gf_status gf_hoeffding_forest_predict(const gf_hoeffding_forest *forest, const double *input,
                                       size_t input_count, double *output, size_t output_count,
                                       double *scratch, size_t scratch_count);
-/* Returns the ensemble prediction before training. scratch needs output_count
- * plus the largest tree scratch requirement. Each member observes the sample
- * before receiving a seeded Poisson-weighted training update. Mutation may be
- * partial on failure. The random stream differs from gopher-learn. */
-gf_status gf_hoeffding_forest_learn(gf_hoeffding_forest *forest, const double *input,
-                                    size_t input_count, size_t class_index, double target, double weight,
-                                    double *output, size_t output_count,
-                                    double *scratch, size_t scratch_count);
-/* Optional adaptive layer. Each member needs a distinct, already-initialized
- * background tree with the same task and dimensions, plus initialized ADWIN
- * warning and optional drift detectors. A warning starts the background;
- * confirmed rising drift promotes it once its error is lower over at least
- * grace samples, or discards it after 20*grace. All objects are caller-owned. */
-typedef struct {
-    gf_hoeffding_tree *background;
-    gf_adwin *warning, *drift;
-    size_t background_seen;
-    double background_error, active_error;
-    int active, pending;
-} gf_hoeffding_adaptive_member;
-typedef struct {
-    gf_hoeffding_forest *forest;
-    gf_hoeffding_adaptive_member *members;
-} gf_hoeffding_adaptive_forest;
-gf_status gf_hoeffding_adaptive_init(gf_hoeffding_adaptive_forest *adaptive,
-                                      gf_hoeffding_forest *forest,
-                                      gf_hoeffding_adaptive_member *members, size_t count);
-/* Same workspace and partial-failure rules as gf_hoeffding_forest_learn.
- * replaced receives the number of promoted trees on success. */
-gf_status gf_hoeffding_adaptive_learn(gf_hoeffding_adaptive_forest *adaptive,
-                                       const double *input, size_t input_count,
-                                       size_t class_index, double target, double weight,
-                                       double *output, size_t output_count, size_t *replaced,
-                                       double *scratch, size_t scratch_count);
+size_t gf_hoeffding_forest_leaves(const gf_hoeffding_forest *forest);
+gf_status gf_hoeffding_forest_copy(gf_hoeffding_forest *destination, const gf_hoeffding_forest *source);
 #ifdef __cplusplus
 }
 #endif

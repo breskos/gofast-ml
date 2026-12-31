@@ -52,9 +52,9 @@ gf_status gf_raw_model_validate(const gf_raw_model *m) {
         else {
             const gf_hoeffding_forest *forest=m->predictor.forest;
             if (!forest || !forest->members || !forest->count) return GF_INVALID_ARGUMENT;
-            tree=forest->members[0].tree;
+            tree=&forest->members[0].tree;
         }
-        if (!tree || !tree->nodes || !tree->totals || !tree->counts || !tree->node_count ||
+        if (!tree || !tree->nodes || !tree->leaves || !tree->node_count ||
             (tree->config.task!=GF_HOEFFDING_REGRESSION && tree->config.task!=GF_HOEFFDING_CLASSIFICATION) ||
             (m->task==GF_MODEL_REGRESSION && tree->config.task!=GF_HOEFFDING_REGRESSION) ||
             (m->task==GF_MODEL_CLASSIFICATION && tree->config.task!=GF_HOEFFDING_CLASSIFICATION))
