@@ -19,12 +19,14 @@ Verified:
 - Stratified splits and folds, cross-validated search for linear models, and permutation feature importance
 - Online trees: Hoeffding trees and adaptive random forests that learn one sample at a time with bounded memory and replace a tree after a drift, with drift detection by ADWIN and Page-Hinkley
 - Anomaly detection in a stream: Half-Space Trees that learn one record at a time with bounded memory
+- Automatic model choice for tables of numbers: linear models, trees, networks and their ensembles compete on the same folds, with missing values, categories, class weights for a rare class, folds in time order, calibrated probabilities and a decision threshold; the best fit for accuracy, size, speed or simplicity wins
+- A production online learning service for networks and forests: delayed feedback and corrections by event ID, experience replay, outlier filter, drift reaction, exploration, guardrail with automatic rollback, version history and saved state
 
 Implemented, but not verified yet:
 
-- Online learning: prequential evaluation, and a service with delayed feedback, replay, guardrails and rollback
+- Online learning steps with prequential evaluation and sample memory
 - Raw records: CSV and LIBSVM, dates, durations, units, coordinates, IP addresses and levels hidden in text, encoders with Unicode, and a pipeline from records to predictions
-- Time series features, prediction intervals, ensembles and candidate selection
+- Time series features and prediction intervals
 - JSON persistence for models, scalers and optimizers, float32 networks in the `GLN1` format, and ONNX export
 
 ## Install
@@ -62,6 +64,30 @@ int main(void) {
 
 Every function returns a `gf_status`; `gf_status_string` turns it into text. The headers say who owns which buffer and what an error may leave behind.
 
+## Automatic model choice
+
+Not sure whether your data needs a linear model, trees or a network? Let them compete. Everything happens in one block of memory, and the model stays at its start:
+
+```c
+#include <gofast/auto_fit.h>
+
+/* rows x features numbers, NaN where a value is missing; targets are class indices */
+gf_status choose(const double *inputs, const double *targets, size_t rows, size_t features, size_t classes,
+                 void *memory, size_t bytes, gf_auto_model *model, gf_auto_fit_report *report) {
+    gf_auto_data data = {0};
+    gf_auto_config config = {0};
+    size_t need;
+
+    data.inputs = inputs; data.targets = targets;
+    data.rows = rows; data.features = features; data.classes = classes;
+    config.goal = GF_AUTO_SIZE; /* the smallest model that is about as good as the best */
+    if (gf_auto_fit_memory(&data, &config, &need) != GF_OK || need > bytes) return GF_BUFFER_TOO_SMALL;
+    return gf_auto_fit(&data, &config, memory, bytes, model, report);
+}
+```
+
+The report lists every candidate with its score, size and latency, and why it was or was not chosen.
+
 ## Embedded systems
 
 Train on a computer, predict on the device. A float32 network in the `GLN1` format is read in place:
@@ -91,7 +117,7 @@ The embedded profile still needs the memory and math functions of the C library.
 | [`linear.h`](include/gofast/linear.h) | Linear (ridge) and logistic regression |
 | [`cluster.h`](include/gofast/cluster.h), [`pca.h`](include/gofast/pca.h) | k-means clustering and principal component analysis |
 | [`evaluation.h`](include/gofast/evaluation.h), [`calibration.h`](include/gofast/calibration.h) | Metrics, calibration and decision thresholds |
-| [`split.h`](include/gofast/split.h), [`tune.h`](include/gofast/tune.h), [`auto.h`](include/gofast/auto.h), [`ensemble.h`](include/gofast/ensemble.h) | Splits and folds, search, candidate selection, voting and stacking |
+| [`split.h`](include/gofast/split.h), [`tune.h`](include/gofast/tune.h), [`auto_fit.h`](include/gofast/auto_fit.h), [`auto.h`](include/gofast/auto.h), [`ensemble.h`](include/gofast/ensemble.h) | Splits and folds, search, automatic model choice, voting and stacking |
 | [`explain.h`](include/gofast/explain.h), [`interval.h`](include/gofast/interval.h) | Permutation feature importance, prediction intervals |
 | [`hoeffding.h`](include/gofast/hoeffding.h) | Decision trees and adaptive random forests that learn from a stream |
 | [`drift.h`](include/gofast/drift.h), [`anomaly.h`](include/gofast/anomaly.h) | Concept drift detection, anomaly detection with Half-Space Trees |

@@ -11,10 +11,10 @@ Until v1.0.0 minor versions may change the API; every breaking change is listed 
 | Version | Theme | Status |
 | --- | --- | --- |
 | v0.1.0 | Foundation: reference data and tests for everything that exists | in progress |
-| v0.2.0 | Networks and their files | planned |
-| v0.3.0 | Trees, in batches and online | planned |
-| v0.4.0 | Automatic model choice and ensembles | planned |
-| v0.5.0 | Production online learning | planned |
+| v0.2.0 | Networks and their files | in progress |
+| v0.3.0 | Trees, in batches and online | in progress |
+| v0.4.0 | Automatic model choice and ensembles | in progress |
+| v0.5.0 | Production online learning | done, needs a release |
 | v0.6.0 | Explanations, intervals and ONNX import | planned |
 | v0.7.0 | Command line and tools | planned |
 | v0.8.0 | Embedded systems | planned |
@@ -25,30 +25,31 @@ What exists of the features of each gopher-learn release is in [docs/reference-r
 ## v0.1.0 — Foundation
 
 - Random streams, classic models, metrics, calibration, boosted trees, networks, splits and half-space trees equal to the reference: done
-- Reference tests for Hoeffding trees, online learning, the service, time series, encoders, parsers, schemas, pipelines, persistence and ONNX export
+- Reference tests for online learning steps, time series, encoders, parsers, schemas, pipelines, persistence and ONNX export
 - At least 99 % line coverage with meaningful assertions, and fuzz tests for every reader
 - CI on Linux and macOS with GCC and Clang, for both build profiles
 
 ## v0.2.0 — Networks and their files
 
-- An epoch loop for batch-normalized networks
+- An epoch loop for batch-normalized networks: done
 - The complete state of a training run in files
 - Files for every kind of model on raw records
 
 ## v0.3.0 — Trees, in batches and online
 
 - Boosted trees with every option on raw records, and in model files
-- Hoeffding trees with linear leaves, and forests that save in every state
+- Hoeffding trees with linear leaves, and forests that save in every state: done
 
 ## v0.4.0 — Automatic model choice and ensembles
 
-- Cross-validated choice from raw records with preprocessing fitted inside each fold
-- Saved ensembles, and a report that explains the choice
+- Cross-validated choice for tables of numbers with preprocessing fitted inside each fold, and a report that explains it: done
+- The same from raw records, with the encoding chosen per column, lag features and tuning of the winner
+- Files for chosen models and ensembles
 
 ## v0.5.0 — Production online learning
 
-- Snapshots, and the state of a service in a file
-- Forests in the service, and defined rules for concurrent use
+- Snapshots through hooks, and the state of a service in a file: done
+- Forests in the service, and defined rules for concurrent use: done
 
 ## v0.6.0 — Explanations, intervals and ONNX import
 
