@@ -9,7 +9,7 @@ typedef struct { unsigned char bytes[16]; int ipv6, private_address; } gf_ip_add
 /* Parse IPv4 or IPv6 without operating-system or network dependencies.
  * IPv4-mapped IPv6 becomes IPv4. Zone identifiers and leading-zero IPv4
  * components are rejected. private_address includes private, loopback,
- * link-local-unicast and unspecified addresses, as in gopher-learn. */
+ * link-local-unicast and unspecified addresses. */
 gf_status gf_ip_parse(const char *text, size_t length, gf_ip_address *address);
 /* Write the canonical /24 IPv4 or /48 IPv6 network as UTF-8 bytes without a
  * NUL terminator. Output and address must not overlap. */

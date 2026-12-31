@@ -20,12 +20,12 @@ typedef struct {
  * grouped digits must use groups of three. Parentheses and Unicode minus are
  * supported. Currency prefixes and exact unit suffixes are recognized;
  * family units are converted to the reference's base units. This is a bounded
- * subset of gopher-learn's number detection and does not parse exponents.
+ * subset of number detection and does not parse exponents.
  * unit is a UTF-8 byte span, compared ASCII-case-insensitively. */
 gf_status gf_parse_formatted_number(const char *text, size_t length,
                                      const gf_number_format *format, double *value);
 /* Infer decimal convention and a known unit (or common unit family) across
- * nonempty values. Ambiguous punctuation follows gopher-learn's heuristic.
+ * nonempty values. Ambiguous punctuation is resolved by a heuristic.
  * The result's unit, when present, borrows a span from one input value; all
  * input strings must remain alive while the format is in use. All-empty or
  * unsupported input returns GF_INVALID_FORMAT. */

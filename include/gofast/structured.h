@@ -15,7 +15,7 @@ typedef struct { gf_text_span host, tld, first_path; size_t path_depth; int http
  * localhost. Host and suffix borrow the input; the first percent-decoded path
  * segment is written to path_storage. path_storage=NULL, capacity=0 checks
  * the URL and reports sizes with first_path.data=NULL. Userinfo is
- * ignored; query and fragment are excluded. This is a bounded subset of Go's
+ * ignored; query and fragment are excluded. This is a bounded subset of common
  * URL parser. */
 gf_status gf_url_parse(const char *text, size_t length, char *path_storage,
                         size_t path_capacity, gf_url_parts *parts);

@@ -6,8 +6,7 @@
 extern "C" {
 #endif
 /* PCG-DXSM with 128 bits of state. For equal seeds every function returns the
- * same sequence as the generator gopher-learn uses, on all platforms, so
- * seeded training can be reproduced in both. Not for cryptography. The state
+ * same sequence on all platforms, so seeded training can be reproduced. Not for cryptography. The state
  * is caller-owned; use one per thread. */
 typedef struct { uint64_t hi, lo; } gf_random;
 void gf_random_seed(gf_random *random, uint64_t seed1, uint64_t seed2);

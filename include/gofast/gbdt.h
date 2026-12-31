@@ -118,7 +118,7 @@ typedef struct {
     size_t binned_rows, binned_count;
     size_t features, edge_stride;
 } gf_gbdt_bin_map;
-/* Fit gopher-learn-style global quantile bin edges from evenly sampled rows.
+/* Fit global quantile bin edges from evenly sampled rows.
  * At most 50,000 rows are sampled. edges needs features*(bins-1) doubles,
  * counts needs features entries, scratch needs sample_capacity doubles.
  * Optional has_missing has features entries and speeds up missing routing.
@@ -167,9 +167,8 @@ typedef struct { size_t node, begin, end, depth; double lower_bound, upper_bound
  * Numeric and categorical features, row/column sampling, learned NaN routing
  * and monotonic constraints for one-output models are supported, along with
  * validation early stopping. By default bins are equal-width; supply a fitted
- * bin_map for global quantile bins. With a bin_map from
- * gf_gbdt_quantile_bins_fit and equal settings and seed, training gives the
- * trees of gopher-learn up to floating-point rounding. Zero config fields select defaults
+ * bin_map for global quantile bins. Use a bin_map from
+ * gf_gbdt_quantile_bins_fit for the best quality. Zero config fields select defaults
  * (200 rounds, depth 6, 20 min leaf, 256 bins, rate .1, l2 1, min hessian
  * 1e-3). Targets have rows entries. Sample
  * weights may be NULL; zero is interpreted as one. Model and all storage are
@@ -177,7 +176,7 @@ typedef struct { size_t node, begin, end, depth; double lower_bound, upper_bound
  * use gf_gbdt_train_workspace_categorical for categorical input and supply
  * category_storage with enough codes. A constrained feature cannot be
  * categorical. For column_sample<1 use an extended workspace query below.
- * Sampling draws from the stream gopher-learn uses for the seed.
+ * Sampling is reproducible for a seed.
  * Validation score storage is scratch and may contain scores for rounds after
  * the best one; the returned model retains only the best round's trees.
  * Model metadata changes only on success,

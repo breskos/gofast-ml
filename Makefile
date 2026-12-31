@@ -13,7 +13,7 @@ HOSTED ?= 1
 COVERAGE_MIN ?= 99
 
 # Sources that need strtod/snprintf-style hosted library functions.
-HOSTED_SOURCES = src/parse.c src/persist.c src/pipeline.c src/schema.c \
+HOSTED_SOURCES = src/parse.c src/persist.c src/persist_online.c src/pipeline.c src/schema.c \
 	src/model.c src/model_logistic_state.c
 ifeq ($(HOSTED),0)
 BUILD ?= build/embedded

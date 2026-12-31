@@ -23,4 +23,4 @@ are byte spans and need no NUL terminator.
 The read function validates the entire document, including dimensions, finite
 numbers, scaler factors, label lengths and duplicate labels, before changing
 caller-owned destination arrays. The format has no checksum or authentication.
-It is native to gofast-ml and is not a gopher-learn interchange format.
+It is native to gofast-ml.

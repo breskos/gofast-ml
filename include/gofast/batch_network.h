@@ -34,7 +34,7 @@ gf_status gf_batch_network_fold(const gf_batch_network *network, gf_dense_networ
 /* A bounded training path with true batch-coupled gradients and optional
  * batch renormalization and inverted hidden-layer dropout. Layer normalization
  * is not supported in this path. Dropout draws from random
- * layer by layer, as gopher-learn does.
+ * layer by layer.
  * Output-layer normalization is allowed only on its inputs. All arrays and
  * objects are caller-owned, non-overlapping and remain alive for the call.
  * The callback must not mutate network, normalization state or scratch.

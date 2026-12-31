@@ -22,7 +22,7 @@ typedef struct {
 } gf_batchnorm_cache;
 /* Caller owns four distinct arrays of dimensions doubles. They are initialized
  * to gain=1, shift=0, mean=0 and variance=1. Zero momentum/epsilon choose the
- * gopher-learn defaults .99 and .001. No allocation. */
+ * defaults .99 and .001. No allocation. */
 gf_status gf_batchnorm_init(gf_batchnorm *state, size_t dimensions,
                              const gf_batchnorm_config *config,
                              double *gain, double *shift, double *mean, double *variance);

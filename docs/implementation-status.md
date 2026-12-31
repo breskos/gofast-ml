@@ -1,6 +1,6 @@
 # Implementation status
 
-Reference: gopher-learn `v0.21.1`, commit
+Feature reference: gopher-learn `v0.21.1`, commit
 `82bc5d6c23f6228476cad06c4cf6319c8af3fa96`. No milestone of the
 [roadmap](../ROADMAP.md) is complete, and the project is not ready for a release.
 
@@ -16,13 +16,13 @@ API exists, without evidence that it behaves like the reference.
 | Boosted trees: training, inference, importance, TreeSHAP | Verified for numeric, categorical, missing, monotone, quantile, sampled and early-stopped training | Raw-model integration |
 | Dense networks: initialization, SGD, momentum, Adam, layer norm, dropout, custom losses, gradients | Verified over complete training runs | Parallel training, diagnosis |
 | Batch normalization and renormalization | Verified over training steps, prediction and folding | Epoch training loop |
-| Splits, linear searches, permutation importance, half-space trees | Verified | Detector persistence, tree and network searches |
+| Splits, linear searches, permutation importance, half-space trees | Verified, detectors with saved state | Tree and network searches |
 | GLN1 inference and export | Tested with two reference files | |
 | Drift detection, encoders, CSV, scalers, online steps | Partly tested, not against stored reference data | |
-| Hoeffding trees and forest | Implemented | Reference streams, regression model leaves, persistence |
-| Event memory, service, time series, intervals, ensembles, candidate selection | Implemented | Reference tests, snapshots, state exchange |
+| Hoeffding trees, adaptive random forests, ADWIN | Verified, with saved state | Raw-model training |
+| Event memory, service, time series, intervals, ensembles, candidate selection | Implemented | Reference tests, snapshots, service state in a file |
 | Formats, schema, pipeline, raw models | Implemented subsets | Complete detection rules, reference tests |
-| JSON persistence | Partly tested | Full model format for all predictors |
+| JSON persistence | Partly tested | Files for all predictors |
 | ONNX | Export implemented | Runtime check, categorical trees, import |
 | Command line, HTTP service, reports, doctor, simulator | Missing | |
 
@@ -30,7 +30,7 @@ API exists, without evidence that it behaves like the reference.
 
 | Gate | Result |
 | --- | --- |
-| `make test`, 19 programs, Apple Clang on arm64 | Passes |
+| `make test`, 20 programs, Apple Clang on arm64 | Passes |
 | `make sanitize` (address and undefined behavior) | Passes |
 | `make HOSTED=0` | Builds |
 | Line coverage | **40.60%** of the required 99% |

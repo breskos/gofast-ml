@@ -10,7 +10,7 @@ extern "C" {
  * memory. A leaf splits once the Hoeffding bound shows that its best split
  * would also be the best on infinite data. The split candidates come from the
  * first grace samples and are spread anew over the values of every child.
- * Equal settings, seeds and samples give the trees of gopher-learn. */
+ * Equal settings, seeds and samples give equal trees. */
 typedef enum { GF_HOEFFDING_CLASSIFICATION, GF_HOEFFDING_REGRESSION } gf_hoeffding_task;
 /* What a leaf predicts: ADAPTIVE uses the leaf model (Naive Bayes, or a linear
  * model for regression) while it makes fewer errors than the class

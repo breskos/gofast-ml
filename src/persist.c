@@ -3,176 +3,8 @@
 #include "gofast/parse.h"
 #include "gofast/batchnorm.h"
 #include "gofast/model.h"
-#include <math.h>
-#include <stdio.h>
-#include <string.h>
+#include "json_internal.h"
 
-typedef struct { const char *s; size_t length, pos; } json_reader;
-static void ws(json_reader *r) {
-    while (r->pos<r->length && (r->s[r->pos]==' ' || r->s[r->pos]=='\t' || r->s[r->pos]=='\r' || r->s[r->pos]=='\n')) ++r->pos;
-}
-static int take(json_reader *r, char ch) {
-    ws(r); if (r->pos==r->length || r->s[r->pos]!=ch) return 0;
-    ++r->pos; return 1;
-}
-static int hex(unsigned char c) {
-    if (c>='0' && c<='9') return c-'0';
-    if (c>='a' && c<='f') return c-'a'+10;
-    if (c>='A' && c<='F') return c-'A'+10;
-    return -1;
-}
-/* Decode ASCII escapes needed for field names; non-ASCII is represented by a
- * non-ASCII byte and therefore cannot match any recognized field/value. */
-static int string(json_reader *r, char *out, size_t cap, size_t *length) {
-    size_t n=0; int closed=0;
-    if (!take(r,'"')) return 0;
-    while (r->pos<r->length) {
-        unsigned char c=(unsigned char)r->s[r->pos++];
-        if (c=='"') { closed=1; break; }
-        if (c<0x20) return 0;
-        if (c=='\\') {
-            if (r->pos==r->length) return 0;
-            c=(unsigned char)r->s[r->pos++];
-            if (c=='u') {
-                unsigned value=0; size_t i;
-                if (r->length-r->pos<4) return 0;
-                for (i=0;i<4;++i) { int h=hex((unsigned char)r->s[r->pos++]); if (h<0) return 0; value=value*16+(unsigned)h; }
-                c=value<128 ? (unsigned char)value : 0x80;
-            } else if (c=='b') c='\b';
-            else if (c=='f') c='\f';
-            else if (c=='n') c='\n';
-            else if (c=='r') c='\r';
-            else if (c=='t') c='\t';
-            else if (c!='"' && c!='\\' && c!='/') return 0;
-        }
-        if (out && n+1<cap) out[n]=(char)c;
-        ++n;
-    }
-    if (!closed) return 0;
-    if (out && cap) out[n<cap ? n : cap-1]='\0';
-    if (length) *length=n;
-    return 1;
-}
-static int codepoint(json_reader *r, unsigned *out) {
-    size_t i; unsigned v=0;
-    if (r->length-r->pos<4) return 0;
-    for (i=0;i<4;++i) { int h=hex((unsigned char)r->s[r->pos++]); if (h<0) return 0; v=v*16+(unsigned)h; }
-    *out=v; return 1;
-}
-static gf_status label_string(json_reader *r, char *out, size_t capacity, size_t *length) {
-    size_t n=0; int closed=0;
-    if (!take(r,'"')) return GF_INVALID_FORMAT;
-    while (r->pos<r->length) {
-        unsigned char c=(unsigned char)r->s[r->pos++],encoded[4]; size_t count=0,i;
-        if (c=='"') { closed=1; break; }
-        if (c<0x20) return GF_INVALID_FORMAT;
-        if (c=='\\') {
-            unsigned cp;
-            if (r->pos==r->length) return GF_INVALID_FORMAT;
-            c=(unsigned char)r->s[r->pos++];
-            if (c=='u') {
-                if (!codepoint(r,&cp)) return GF_INVALID_FORMAT;
-                if (cp>=0xd800 && cp<=0xdbff) {
-                    unsigned low;
-                    if (r->length-r->pos<2 || r->s[r->pos]!='\\' || r->s[r->pos+1]!='u') return GF_INVALID_FORMAT;
-                    r->pos+=2;
-                    if (!codepoint(r,&low) || low<0xdc00 || low>0xdfff) return GF_INVALID_FORMAT;
-                    cp=0x10000+((cp-0xd800)<<10)+(low-0xdc00);
-                } else if (cp>=0xdc00 && cp<=0xdfff) return GF_INVALID_FORMAT;
-                if (cp<0x80) encoded[count++]=(unsigned char)cp;
-                else if (cp<0x800) { encoded[count++]=(unsigned char)(0xc0|(cp>>6)); encoded[count++]=(unsigned char)(0x80|(cp&63)); }
-                else if (cp<0x10000) { encoded[count++]=(unsigned char)(0xe0|(cp>>12)); encoded[count++]=(unsigned char)(0x80|((cp>>6)&63)); encoded[count++]=(unsigned char)(0x80|(cp&63)); }
-                else { encoded[count++]=(unsigned char)(0xf0|(cp>>18)); encoded[count++]=(unsigned char)(0x80|((cp>>12)&63)); encoded[count++]=(unsigned char)(0x80|((cp>>6)&63)); encoded[count++]=(unsigned char)(0x80|(cp&63)); }
-            } else {
-                if (c=='b') c='\b'; else if (c=='f') c='\f'; else if (c=='n') c='\n';
-                else if (c=='r') c='\r'; else if (c=='t') c='\t';
-                else if (c!='"' && c!='\\' && c!='/') return GF_INVALID_FORMAT;
-                encoded[count++]=c;
-            }
-        } else if (c<0x80) encoded[count++]=c;
-        else {
-            unsigned cp; size_t extra;
-            if (c>=0xc2 && c<=0xdf) { cp=c&31; extra=1; }
-            else if (c>=0xe0 && c<=0xef) { cp=c&15; extra=2; }
-            else if (c>=0xf0 && c<=0xf4) { cp=c&7; extra=3; }
-            else return GF_INVALID_FORMAT;
-            if (r->length-r->pos<extra) return GF_INVALID_FORMAT;
-            encoded[count++]=c;
-            for (i=0;i<extra;++i) {
-                unsigned char next=(unsigned char)r->s[r->pos++];
-                if ((next&0xc0)!=0x80) return GF_INVALID_FORMAT;
-                encoded[count++]=next; cp=(cp<<6)|(next&63);
-            }
-            if ((extra==1 && cp<0x80) || (extra==2 && cp<0x800) || (extra==3 && cp<0x10000) ||
-                cp>0x10ffff || (cp>=0xd800 && cp<=0xdfff)) return GF_INVALID_FORMAT;
-        }
-        if (n>capacity || count>capacity-n) return GF_BUFFER_TOO_SMALL;
-        if (count) memcpy(out+n,encoded,count);
-        n+=count;
-    }
-    if (!closed) return GF_INVALID_FORMAT;
-    *length=n; return GF_OK;
-}
-static int digit(char c) { return c>='0' && c<='9'; }
-static gf_status number(json_reader *r, double *value) {
-    size_t start; gf_status status;
-    ws(r); start=r->pos;
-    if (r->pos<r->length && r->s[r->pos]=='-') ++r->pos;
-    if (r->pos==r->length) return GF_INVALID_FORMAT;
-    if (r->s[r->pos]=='0') ++r->pos;
-    else {
-        if (r->s[r->pos]<'1' || r->s[r->pos]>'9') return GF_INVALID_FORMAT;
-        while (r->pos<r->length && digit(r->s[r->pos])) ++r->pos;
-    }
-    if (r->pos<r->length && r->s[r->pos]=='.') {
-        ++r->pos; if (r->pos==r->length || !digit(r->s[r->pos])) return GF_INVALID_FORMAT;
-        while (r->pos<r->length && digit(r->s[r->pos])) ++r->pos;
-    }
-    if (r->pos<r->length && (r->s[r->pos]=='e' || r->s[r->pos]=='E')) {
-        ++r->pos;
-        if (r->pos<r->length && (r->s[r->pos]=='+' || r->s[r->pos]=='-')) ++r->pos;
-        if (r->pos==r->length || !digit(r->s[r->pos])) return GF_INVALID_FORMAT;
-        while (r->pos<r->length && digit(r->s[r->pos])) ++r->pos;
-    }
-    if (!value) return GF_OK;
-    status=gf_parse_float(r->s+start,r->pos-start,value);
-    return status==GF_INVALID_ARGUMENT ? status : (status==GF_OK ? GF_OK : GF_INVALID_FORMAT);
-}
-static gf_status skip(json_reader *r, unsigned depth) {
-    gf_status status; char c;
-    if (depth>32) return GF_INVALID_FORMAT;
-    ws(r); if (r->pos==r->length) return GF_INVALID_FORMAT;
-    c=r->s[r->pos];
-    if (c=='"') return string(r,NULL,0,NULL) ? GF_OK : GF_INVALID_FORMAT;
-    if (c=='{' || c=='[') {
-        char close=c=='{' ? '}' : ']'; ++r->pos; ws(r);
-        if (take(r,close)) return GF_OK;
-        for (;;) {
-            if (c=='{' && (!string(r,NULL,0,NULL) || !take(r,':'))) return GF_INVALID_FORMAT;
-            status=skip(r,depth+1); if (status!=GF_OK) return status;
-            if (take(r,close)) return GF_OK;
-            if (!take(r,',')) return GF_INVALID_FORMAT;
-        }
-    }
-    if (c=='t' && r->length-r->pos>=4 && !memcmp(r->s+r->pos,"true",4)) { r->pos+=4; return GF_OK; }
-    if (c=='f' && r->length-r->pos>=5 && !memcmp(r->s+r->pos,"false",5)) { r->pos+=5; return GF_OK; }
-    if (c=='n' && r->length-r->pos>=4 && !memcmp(r->s+r->pos,"null",4)) { r->pos+=4; return GF_OK; }
-    return number(r,NULL);
-}
-static gf_status array(json_reader *r, double *out, size_t capacity, size_t *count) {
-    size_t n=0; gf_status status;
-    if (!take(r,'[')) return GF_INVALID_FORMAT;
-    if (take(r,']')) { *count=0; return GF_OK; }
-    for (;;) {
-        double value;
-        status=number(r,&value); if (status!=GF_OK) return status;
-        if (n==capacity) return GF_BUFFER_TOO_SMALL;
-        out[n++]=value;
-        if (take(r,']')) break;
-        if (!take(r,',')) return GF_INVALID_FORMAT;
-    }
-    *count=n; return GF_OK;
-}
 static gf_status scaler_data(json_reader *r, gf_scale_method *method, double *offsets,
                              double *factors, size_t capacity, size_t *dims) {
     unsigned seen=0; size_t n=0,m=0,keylen; char key[32],value[32]; gf_status status;
@@ -240,13 +72,6 @@ static gf_status positive_size(json_reader *r, size_t *out) {
     for (i=begin;i<r->pos;++i) if (!digit(r->s[i])) return GF_INVALID_FORMAT;
     *out=(size_t)value; return GF_OK;
 }
-static gf_status boolean(json_reader *r, int *out) {
-    ws(r);
-    if (r->length-r->pos>=4 && !memcmp(r->s+r->pos,"true",4)) { r->pos+=4; *out=1; return GF_OK; }
-    if (r->length-r->pos>=5 && !memcmp(r->s+r->pos,"false",5)) { r->pos+=5; *out=0; return GF_OK; }
-    return GF_INVALID_FORMAT;
-}
-static gf_status nonnegative_size(json_reader *r, size_t *out);
 typedef struct {
     gf_batchnorm state;
     size_t gain_count,shift_count,mean_count,variance_count;
@@ -487,12 +312,6 @@ gf_status gf_batch_network_json_read(const char *json,size_t length,gf_network_j
     result.network=network; result.layers=batch_layers; result.count=network->count; gf_random_init(&result.random,random_seed);
     *out=result; return GF_OK;
 }
-typedef struct { char *out; size_t count; } json_writer;
-static gf_status emit(json_writer *w, const char *text, size_t n) {
-    if (w->count>SIZE_MAX-n) return GF_OVERFLOW;
-    if (w->out) memcpy(w->out+w->count,text,n);
-    w->count+=n; return GF_OK;
-}
 static gf_status scaler_write(json_writer *w, gf_scale_method method, const double *offsets,
                               const double *factors, size_t dims) {
     size_t i,j; double dummy; gf_status status;
@@ -536,57 +355,6 @@ gf_status gf_scaler_json_write(gf_scale_method method, const double *offsets, co
     *written=w.count; return GF_OK;
 }
 
-static gf_status literal(json_writer *w, const char *text) { return emit(w,text,strlen(text)); }
-static gf_status integer(json_writer *w, size_t value) {
-    char buffer[32]; int n=snprintf(buffer,sizeof buffer,"%zu",value);
-    if (n<0 || (size_t)n>=sizeof buffer) return GF_OVERFLOW;
-    return emit(w,buffer,(size_t)n);
-}
-static gf_status values(json_writer *w, const double *data, size_t count) {
-    size_t i; gf_status status=literal(w,"["); if (status!=GF_OK) return status;
-    for (i=0;i<count;++i) {
-        char buffer[64]; int n;
-        if (!isfinite(data[i])) return GF_INVALID_ARGUMENT;
-        if (i) { status=literal(w,","); if (status!=GF_OK) return status; }
-        n=snprintf(buffer,sizeof buffer,"%.17g",data[i]);
-        if (n<0 || (size_t)n>=sizeof buffer) return GF_OVERFLOW;
-        status=emit(w,buffer,(size_t)n); if (status!=GF_OK) return status;
-    }
-    return literal(w,"]");
-}
-static gf_status output_string(json_writer *w, const char *text, size_t length) {
-    size_t i=0; gf_status status;
-    static const char digits[]="0123456789abcdef";
-    if (!text && length) return GF_INVALID_ARGUMENT;
-    status=literal(w,"\""); if (status!=GF_OK) return status;
-    while (i<length) {
-        unsigned char c=(unsigned char)text[i];
-        if (c=='"' || c=='\\') {
-            char pair[2]={'\\',(char)c}; status=emit(w,pair,2); ++i;
-        } else if (c<0x20) {
-            char escaped[6]={'\\','u','0','0',digits[c>>4],digits[c&15]};
-            status=emit(w,escaped,6); ++i;
-        } else if (c<0x80) { status=emit(w,text+i,1); ++i; }
-        else {
-            unsigned cp; size_t extra,j;
-            if (c>=0xc2 && c<=0xdf) { cp=c&31; extra=1; }
-            else if (c>=0xe0 && c<=0xef) { cp=c&15; extra=2; }
-            else if (c>=0xf0 && c<=0xf4) { cp=c&7; extra=3; }
-            else return GF_INVALID_ARGUMENT;
-            if (length-i-1<extra) return GF_INVALID_ARGUMENT;
-            for (j=1;j<=extra;++j) {
-                unsigned char next=(unsigned char)text[i+j];
-                if ((next&0xc0)!=0x80) return GF_INVALID_ARGUMENT;
-                cp=(cp<<6)|(next&63);
-            }
-            if ((extra==1 && cp<0x80) || (extra==2 && cp<0x800) || (extra==3 && cp<0x10000) ||
-                cp>0x10ffff || (cp>=0xd800 && cp<=0xdfff)) return GF_INVALID_ARGUMENT;
-            status=emit(w,text+i,extra+1); i+=extra+1;
-        }
-        if (status!=GF_OK) return status;
-    }
-    return literal(w,"\"");
-}
 static gf_status network_write(json_writer *w, const gf_dense_network *net,
                                const gf_label *labels, size_t label_count) {
     static const char *const activation_names[]={"sigmoid","tanh","relu","linear","softmax"};
@@ -646,18 +414,6 @@ gf_status gf_network_json_write(const gf_dense_network *network, const gf_label 
     *written=w.count; return GF_OK;
 }
 
-static gf_status nonnegative_size(json_reader *r,size_t *out) {
-    size_t value=0,start; ws(r); start=r->pos;
-    if (r->pos==r->length || !digit(r->s[r->pos])) return GF_INVALID_FORMAT;
-    if (r->s[r->pos]=='0') ++r->pos;
-    else while (r->pos<r->length && digit(r->s[r->pos])) {
-        unsigned digit_value=(unsigned)(r->s[r->pos++]-'0');
-        if (value>(SIZE_MAX-digit_value)/10) return GF_OVERFLOW;
-        value=value*10+digit_value;
-    }
-    if (r->pos==start) return GF_INVALID_FORMAT;
-    *out=value; return GF_OK;
-}
 static gf_status kmeans_matrix(json_reader *r,double *centroids,size_t capacity,size_t *clusters,size_t *features) {
     size_t rows=0,columns=0,used=0,n; gf_status status;
     if (!take(r,'[') || take(r,']')) return GF_INVALID_FORMAT;
@@ -724,13 +480,6 @@ gf_status gf_kmeans_json_read(const char *json,size_t length,double *centroids,s
     }
     ws(&r); if (seen!=7 || r.pos!=r.length) return GF_INVALID_FORMAT;
     *clusters=k; *features=d; *report=parsed; return GF_OK;
-}
-static gf_status write_number(json_writer *w,double x) {
-    char buffer[64]; int n;
-    if (!isfinite(x)) return GF_INVALID_ARGUMENT;
-    n=snprintf(buffer,sizeof buffer,"%.17g",x);
-    if (n<0 || (size_t)n>=sizeof buffer) return GF_OVERFLOW;
-    return emit(w,buffer,(size_t)n);
 }
 static gf_status kmeans_write(json_writer *w,const double *centroids,size_t k,size_t d,const gf_kmeans_report *report) {
     size_t i; double dummy; gf_status status;
@@ -1204,11 +953,6 @@ gf_status gf_gbdt_json_write(const gf_gbdt *model,const gf_label *labels,size_t 
     *written=w.count; return GF_OK;
 }
 
-static int json_null(json_reader *r) {
-    ws(r);
-    if (r->length-r->pos>=4 && !memcmp(r->s+r->pos,"null",4)) { r->pos+=4; return 1; }
-    return 0;
-}
 static gf_status gbdt_read_categories(json_reader *r,gf_gbdt_json_storage *s,size_t node_base,
                                        size_t category_base,size_t *category_used,size_t *count) {
     size_t n=0; gf_status status;
@@ -1408,11 +1152,6 @@ gf_status gf_gbdt_json_read(const char *json,size_t length,gf_gbdt_json_storage 
     *model=parsed; *label_count=labels; return GF_OK;
 }
 
-static gf_status unsigned64(json_writer *w,uint64_t value) {
-    char buffer[32]; int n=snprintf(buffer,sizeof buffer,"%llu",(unsigned long long)value);
-    if (n<0 || (size_t)n>=sizeof buffer) return GF_OVERFLOW;
-    return emit(w,buffer,(size_t)n);
-}
 static gf_status batch_network_write(json_writer *w,const gf_batch_network *bn,const gf_label *labels,size_t label_count) {
     static const char *const activations[]={"sigmoid","tanh","relu","linear","softmax"};
     size_t i,doubles,offsets,caches; double dummy; gf_status status;
@@ -1508,17 +1247,6 @@ static gf_status optimizer_valid(const gf_optimizer *o) {
     }
     return GF_OK;
 }
-static gf_status read_uint64(json_reader *r,uint64_t *out) {
-    uint64_t value=0; ws(r);
-    if (r->pos==r->length || !digit(r->s[r->pos])) return GF_INVALID_FORMAT;
-    if (r->s[r->pos]=='0') ++r->pos;
-    else while (r->pos<r->length && digit(r->s[r->pos])) {
-        unsigned d=(unsigned)(r->s[r->pos++]-'0');
-        if (value>(UINT64_MAX-d)/10) return GF_OVERFLOW;
-        value=value*10+d;
-    }
-    *out=value; return GF_OK;
-}
 gf_status gf_optimizer_json_read(const char *json,size_t length,gf_optimizer *optimizer,
                                  double *first,double *second,size_t capacity) {
     json_reader r; gf_optimizer o; size_t nfirst=0,nsecond=0,n; unsigned seen=0;
@@ -1611,225 +1339,9 @@ gf_status gf_optimizer_json_write(const gf_optimizer *optimizer,char *output,siz
     *written=w.count; return GF_OK;
 }
 
-/* The Go optimizer groups state by parameter slice; dense C state is flat. */
-static gf_status go_optimizer_layout(const gf_dense_network *net,size_t key,size_t *offset,size_t *count) {
-    size_t i,base=0,layer,kind,keys;
-    if (net->count>SIZE_MAX/4) return GF_OVERFLOW;
-    keys=4*net->count; if (key>=keys) return GF_INVALID_FORMAT;
-    if (key<2*net->count) { layer=key/2; kind=key%2; }
-    else { key-=2*net->count; layer=key/2; kind=2+key%2; }
-    for (i=0;i<layer;++i) {
-        const gf_dense_layer *l=net->layers+i;
-        base+=l->inputs*l->outputs+l->outputs+(l->gain?2*l->outputs:0);
-    }
-    {
-        const gf_dense_layer *l=net->layers+layer; size_t weights=l->inputs*l->outputs;
-        if (kind>=2 && !l->gain) return GF_INVALID_FORMAT;
-        if (kind==0) { *offset=base; *count=weights; }
-        else if (kind==1) { *offset=base+weights; *count=l->outputs; }
-        else { *offset=base+weights+l->outputs+(kind-2)*l->outputs; *count=l->outputs; }
-    }
-    return GF_OK;
-}
-static gf_status go_map_key(json_reader *r,size_t *out) {
-    char text[32]; size_t len,i,v=0;
-    if (!string(r,text,sizeof text,&len) || !len || len>=sizeof text || (len>1 && text[0]=='0'))
-        return GF_INVALID_FORMAT;
-    for (i=0;i<len;++i) {
-        unsigned digit_value;
-        if (!digit(text[i])) return GF_INVALID_FORMAT;
-        digit_value=(unsigned)(text[i]-'0');
-        if (v>(SIZE_MAX-digit_value)/10) return GF_OVERFLOW;
-        v=v*10+digit_value;
-    }
-    *out=v; return GF_OK;
-}
-static gf_status go_optimizer_map(json_reader *r,const gf_dense_network *net,double *storage,size_t capacity,
-                                   unsigned char *marks,unsigned char bit,uint64_t *step,int *has_step) {
-    size_t key,offset,count,n; gf_status status;
-    ws(r);
-    if (r->length-r->pos>=4 && !memcmp(r->s+r->pos,"null",4)) { r->pos+=4; return GF_OK; }
-    if (!take(r,'{')) return GF_INVALID_FORMAT;
-    if (take(r,'}')) return GF_OK;
-    for (;;) {
-        status=go_map_key(r,&key); if (status!=GF_OK) return status;
-        status=go_optimizer_layout(net,key,&offset,&count); if (status!=GF_OK) return status;
-        if ((marks[key]&bit) || !take(r,':')) return GF_INVALID_FORMAT;
-        marks[key]|=bit;
-        if (bit==8) {
-            uint64_t value;
-            status=read_uint64(r,&value); if (status!=GF_OK) return status;
-            if (!value || value>INT64_MAX || (*has_step && value!=*step)) return GF_INVALID_FORMAT;
-            *step=value; *has_step=1;
-        } else {
-            if (!storage || offset>capacity || count>capacity-offset) return GF_BUFFER_TOO_SMALL;
-            status=array(r,storage+offset,count,&n); if (status!=GF_OK) return status;
-            if (n!=count) return GF_INVALID_FORMAT;
-        }
-        if (take(r,'}')) return GF_OK;
-        if (!take(r,',')) return GF_INVALID_FORMAT;
-    }
-}
-static gf_status go_optimizer_data(json_reader *r,const gf_dense_network *net,gf_optimizer *o,
-                                    double *first,double *second,size_t capacity,unsigned char *marks) {
-    size_t n,i,offset,count; unsigned seen=0; uint64_t step=0; int has_step=0; gf_status status;
-    char key[32],kind[16];
-    if (!take(r,'{') || take(r,'}')) return GF_INVALID_FORMAT;
-    for (;;) {
-        unsigned bit=0;
-        if (!string(r,key,sizeof key,&n) || !take(r,':')) return GF_INVALID_FORMAT;
-        if (!strcmp(key,"kind")) bit=1;
-        else if (!strcmp(key,"beta")) bit=2;
-        else if (!strcmp(key,"beta1")) bit=4;
-        else if (!strcmp(key,"beta2")) bit=8;
-        else if (!strcmp(key,"eps")) bit=16;
-        else if (!strcmp(key,"velocity")) bit=32;
-        else if (!strcmp(key,"m")) bit=64;
-        else if (!strcmp(key,"v")) bit=128;
-        else if (!strcmp(key,"t")) bit=256;
-        if (bit && (seen&bit)) return GF_INVALID_FORMAT;
-        seen|=bit;
-        switch (bit) {
-        case 1:
-            if (!string(r,kind,sizeof kind,&n) || n>=sizeof kind) return GF_INVALID_FORMAT;
-            if (!strcmp(kind,"sgd")) o->kind=GF_OPT_SGD;
-            else if (!strcmp(kind,"momentum")) o->kind=GF_OPT_MOMENTUM;
-            else if (!strcmp(kind,"adam")) o->kind=GF_OPT_ADAM;
-            else return GF_INVALID_FORMAT;
-            status=GF_OK; break;
-        case 2: case 4: status=number(r,&o->beta1); break;
-        case 8: status=number(r,&o->beta2); break;
-        case 16: status=number(r,&o->epsilon); break;
-        case 32: status=go_optimizer_map(r,net,first,capacity,marks,1,&step,&has_step); break;
-        case 64: status=go_optimizer_map(r,net,first,capacity,marks,2,&step,&has_step); break;
-        case 128: status=go_optimizer_map(r,net,second,capacity,marks,4,&step,&has_step); break;
-        case 256: status=go_optimizer_map(r,net,NULL,0,marks,8,&step,&has_step); break;
-        default: status=skip(r,0); break;
-        }
-        if (status!=GF_OK) return status;
-        if (take(r,'}')) break;
-        if (!take(r,',')) return GF_INVALID_FORMAT;
-    }
-    if (!(seen&1) || ((seen&2) && (seen&4))) return GF_INVALID_FORMAT;
-    if (o->kind==GF_OPT_SGD && (seen&(2|4|8|16|32|64|128|256))) return GF_INVALID_FORMAT;
-    if (o->kind==GF_OPT_MOMENTUM && (seen&(4|8|16|64|128|256))) return GF_INVALID_FORMAT;
-    if (o->kind==GF_OPT_ADAM && (seen&(2|32))) return GF_INVALID_FORMAT;
-    if (o->kind==GF_OPT_ADAM && !(seen&16)) return GF_INVALID_FORMAT;
-    for (i=0;i<4*net->count;++i) {
-        status=go_optimizer_layout(net,i,&offset,&count);
-        if (status==GF_INVALID_FORMAT) { if (marks[i]) return GF_INVALID_FORMAT; continue; }
-        if (status!=GF_OK) return status;
-        if (o->kind==GF_OPT_ADAM && marks[i] && marks[i]!=14) return GF_INVALID_FORMAT;
-        if (o->kind==GF_OPT_ADAM && has_step && marks[i]!=14) return GF_INVALID_FORMAT;
-    }
-    o->step=step; status=optimizer_valid(o);
-    return status==GF_OK ? GF_OK : (status==GF_OVERFLOW?status:GF_INVALID_FORMAT);
-}
-gf_status gf_optimizer_go_json_read(const char *json,size_t length,const gf_dense_network *net,
-                                     gf_optimizer *optimizer,double *first,double *second,size_t capacity,
-                                     unsigned char *marks,size_t mark_capacity) {
-    json_reader r; gf_optimizer o; size_t pred,train,parameters,n; unsigned seen=0; gf_status status; char key[32],kind[24];
-    if (!json || !optimizer || !marks || (first && first==second)) return GF_INVALID_ARGUMENT;
-    status=gf_dense_requirements(net,&pred,&train); if (status!=GF_OK) return status;
-    if (net->count>SIZE_MAX/4) return GF_OVERFLOW;
-    if (mark_capacity<4*net->count) return GF_BUFFER_TOO_SMALL;
-    parameters=train-2*pred;
-    if ((first || second) && capacity<parameters) return GF_BUFFER_TOO_SMALL;
-    if (first) memset(first,0,parameters*sizeof(double));
-    if (second) memset(second,0,parameters*sizeof(double));
-    memset(marks,0,4*net->count); memset(&o,0,sizeof o);
-    o.parameters=parameters; o.first=first; o.second=second; o.epsilon=1e-8;
-    r.s=json; r.length=length; r.pos=0;
-    if (!take(&r,'{') || take(&r,'}')) return GF_INVALID_FORMAT;
-    for (;;) {
-        unsigned bit=0; uint64_t version;
-        if (!string(&r,key,sizeof key,&n) || !take(&r,':')) return GF_INVALID_FORMAT;
-        if (!strcmp(key,"kind")) bit=1; else if (!strcmp(key,"version")) bit=2; else if (!strcmp(key,"data")) bit=4;
-        if (bit && seen&bit) return GF_INVALID_FORMAT;
-        seen|=bit;
-        if (bit==1) {
-            if (!string(&r,kind,sizeof kind,&n) || n!=9 || strcmp(kind,"optimizer")) return GF_INVALID_FORMAT;
-            status=GF_OK;
-        } else if (bit==2) {
-            status=read_uint64(&r,&version); if (status==GF_OK && version!=2 && version!=3) return GF_INVALID_FORMAT;
-        } else if (bit==4) status=go_optimizer_data(&r,net,&o,first,second,capacity,marks);
-        else status=skip(&r,0);
-        if (status!=GF_OK) return status;
-        if (take(&r,'}')) break;
-        if (!take(&r,',')) return GF_INVALID_FORMAT;
-    }
-    ws(&r); if (r.pos!=r.length || seen!=7) return GF_INVALID_FORMAT;
-    *optimizer=o; return GF_OK;
-}
-static gf_status go_optimizer_write_map(json_writer *w,const gf_dense_network *net,const gf_optimizer *o,
-                                         const double *data,int steps) {
-    size_t i,offset,count; int first_entry=1; gf_status status;
-    status=literal(w,"{"); if (status!=GF_OK) return status;
-    for (i=0;i<4*net->count;++i) {
-        status=go_optimizer_layout(net,i,&offset,&count);
-        if (status==GF_INVALID_FORMAT) continue;
-        if (status!=GF_OK) return status;
-        if (!first_entry) { status=literal(w,","); if (status!=GF_OK) return status; }
-        first_entry=0;
-        status=literal(w,"\""); if (status!=GF_OK) return status;
-        status=integer(w,i); if (status!=GF_OK) return status;
-        status=literal(w,"\":"); if (status!=GF_OK) return status;
-        status=steps?unsigned64(w,o->step):values(w,data+offset,count);
-        if (status!=GF_OK) return status;
-    }
-    return literal(w,"}");
-}
-static gf_status go_optimizer_write(json_writer *w,const gf_dense_network *net,const gf_optimizer *o) {
-    size_t pred,train,i; double dummy; gf_status status;
-    status=gf_dense_requirements(net,&pred,&train); if (status!=GF_OK) return status;
-    if (net->count>SIZE_MAX/4) return GF_OVERFLOW;
-    status=optimizer_valid(o); if (status!=GF_OK) return status;
-    if (o->parameters!=train-2*pred) return GF_DIMENSION_MISMATCH;
-    if (o->kind==GF_OPT_ADAM && o->step>INT64_MAX) return GF_OVERFLOW;
-    if (o->kind==GF_OPT_ADAM && !o->step) for (i=0;i<o->parameters;++i)
-        if (o->first[i]!=0 || o->second[i]!=0) return GF_INVALID_ARGUMENT;
-    status=gf_parse_float("0",1,&dummy); if (status!=GF_OK) return status;
-#define GO_OPT_EMIT(call) do { status=(call); if (status!=GF_OK) return status; } while (0)
-    GO_OPT_EMIT(literal(w,"{\"kind\":\"optimizer\",\"version\":2,\"data\":{\"kind\":\""));
-    GO_OPT_EMIT(literal(w,o->kind==GF_OPT_SGD?"sgd":(o->kind==GF_OPT_MOMENTUM?"momentum":"adam")));
-    GO_OPT_EMIT(literal(w,"\""));
-    if (o->kind==GF_OPT_MOMENTUM) {
-        GO_OPT_EMIT(literal(w,",\"beta\":")); GO_OPT_EMIT(write_number(w,o->beta1));
-        GO_OPT_EMIT(literal(w,",\"velocity\":")); GO_OPT_EMIT(go_optimizer_write_map(w,net,o,o->first,0));
-    } else if (o->kind==GF_OPT_ADAM) {
-        GO_OPT_EMIT(literal(w,",\"beta1\":")); GO_OPT_EMIT(write_number(w,o->beta1));
-        GO_OPT_EMIT(literal(w,",\"beta2\":")); GO_OPT_EMIT(write_number(w,o->beta2));
-        GO_OPT_EMIT(literal(w,",\"eps\":")); GO_OPT_EMIT(write_number(w,o->epsilon));
-        if (o->step) {
-            GO_OPT_EMIT(literal(w,",\"m\":")); GO_OPT_EMIT(go_optimizer_write_map(w,net,o,o->first,0));
-            GO_OPT_EMIT(literal(w,",\"v\":")); GO_OPT_EMIT(go_optimizer_write_map(w,net,o,o->second,0));
-            GO_OPT_EMIT(literal(w,",\"t\":")); GO_OPT_EMIT(go_optimizer_write_map(w,net,o,NULL,1));
-        }
-    }
-    GO_OPT_EMIT(literal(w,"}}\n"));
-#undef GO_OPT_EMIT
-    return GF_OK;
-}
-gf_status gf_optimizer_go_json_size(const gf_dense_network *net,const gf_optimizer *o,size_t *size) {
-    json_writer w={NULL,0}; gf_status status;
-    if (!size) return GF_INVALID_ARGUMENT;
-    status=go_optimizer_write(&w,net,o); if (status==GF_OK) *size=w.count;
-    return status;
-}
-gf_status gf_optimizer_go_json_write(const gf_dense_network *net,const gf_optimizer *o,
-                                      char *output,size_t capacity,size_t *written) {
-    size_t size; json_writer w; gf_status status;
-    if (!output || !written) return GF_INVALID_ARGUMENT;
-    status=gf_optimizer_go_json_size(net,o,&size); if (status!=GF_OK) return status;
-    if (capacity<size) return GF_BUFFER_TOO_SMALL;
-    w.out=output; w.count=0; status=go_optimizer_write(&w,net,o);
-    if (status==GF_OK) *written=w.count;
-    return status;
-}
-
 static const char *const raw_family_names[]={"","mass","length","volume","data","power","energy","voltage","current","frequency","speed"};
 static const char *const raw_family_bases[]={"","g","m","l","b","w","wh","v","a","hz","m/s"};
-static gf_status raw_go_model_write(json_writer *w,const gf_raw_model *m,
+static gf_status raw_model_write(json_writer *w,const gf_raw_model *m,
                                     const gf_label *names,size_t name_count,gf_label target,
                                     gf_scale_method scale_method) {
     size_t i,j,n,cols; gf_status status; double locale_check;
@@ -1950,30 +1462,30 @@ static gf_status raw_go_model_write(json_writer *w,const gf_raw_model *m,
 #undef MODEL_EMIT
     return GF_OK;
 }
-gf_status gf_raw_model_go_json_size(const gf_raw_model *model,const gf_label *field_names,
+gf_status gf_raw_model_json_size(const gf_raw_model *model,const gf_label *field_names,
                                      size_t field_name_count,gf_label target_name,gf_scale_method scaler_method,
                                      size_t *bytes) {
     json_writer writer={NULL,0}; gf_status status;
     if (!bytes) return GF_INVALID_ARGUMENT;
-    status=raw_go_model_write(&writer,model,field_names,field_name_count,target_name,scaler_method);
+    status=raw_model_write(&writer,model,field_names,field_name_count,target_name,scaler_method);
     if (status==GF_OK) *bytes=writer.count;
     return status;
 }
-gf_status gf_raw_model_go_json_write(const gf_raw_model *model,const gf_label *field_names,
+gf_status gf_raw_model_json_write(const gf_raw_model *model,const gf_label *field_names,
                                       size_t field_name_count,gf_label target_name,gf_scale_method scaler_method,
                                       char *output,size_t capacity,size_t *written) {
     json_writer writer; size_t required; gf_status status;
     if (!output || !written) return GF_INVALID_ARGUMENT;
-    status=gf_raw_model_go_json_size(model,field_names,field_name_count,target_name,scaler_method,&required);
+    status=gf_raw_model_json_size(model,field_names,field_name_count,target_name,scaler_method,&required);
     if (status!=GF_OK) return status;
     if (capacity<required) return GF_BUFFER_TOO_SMALL;
     writer.out=output; writer.count=0;
-    status=raw_go_model_write(&writer,model,field_names,field_name_count,target_name,scaler_method);
+    status=raw_model_write(&writer,model,field_names,field_name_count,target_name,scaler_method);
     if (status==GF_OK) *written=writer.count;
     return status;
 }
 
-static gf_status raw_go_column(json_reader *r,gf_raw_model_go_json_storage *s,
+static gf_status raw_model_column(json_reader *r,gf_raw_model_json_storage *s,
                                 size_t field,size_t *name_bytes,size_t *unit_bytes,size_t *fill_used,
                                 size_t *columns,size_t *features) {
     gf_pipeline_column column,missing; gf_label name={NULL,0};
@@ -2085,20 +1597,20 @@ static gf_status raw_go_column(json_reader *r,gf_raw_model_go_json_storage *s,
     }
     *name_bytes=used; *unit_bytes=unit_used; *fill_used+=fill_count; return GF_OK;
 }
-static gf_status raw_go_columns(json_reader *r,gf_raw_model_go_json_storage *s,
+static gf_status raw_model_columns(json_reader *r,gf_raw_model_json_storage *s,
                                  size_t *field_count,size_t *column_count,size_t *feature_count) {
     size_t fields=0,columns=0,features=0,bytes=0,units=0,fills=0; gf_status status;
     if (!take(r,'[') || take(r,']')) return GF_INVALID_FORMAT;
     for (;;) {
         if (fields==s->field_name_capacity) return GF_BUFFER_TOO_SMALL;
-        status=raw_go_column(r,s,fields,&bytes,&units,&fills,&columns,&features); if (status!=GF_OK) return status;
+        status=raw_model_column(r,s,fields,&bytes,&units,&fills,&columns,&features); if (status!=GF_OK) return status;
         ++fields;
         if (take(r,']')) break;
         if (!take(r,',')) return GF_INVALID_FORMAT;
     }
     *field_count=fields; *column_count=columns; *feature_count=features; return GF_OK;
 }
-static gf_status raw_go_model_data(json_reader *r,gf_raw_model_go_json_storage *s,
+static gf_status raw_model_data(json_reader *r,gf_raw_model_json_storage *s,
                                     gf_pipeline *pipeline,gf_raw_model *model,
                                     gf_label *target_name,size_t *field_count,gf_scale_method *scaler_method) {
     unsigned seen=0; size_t keylen,fields=0,columns=0,features=0,scale_dims=0,model_features=0,classes=0,i,j;
@@ -2124,7 +1636,7 @@ static gf_status raw_go_model_data(json_reader *r,gf_raw_model_go_json_storage *
             seen|=2;
         } else if (keylen==7 && !strcmp(key,"columns")) {
             if (seen&4) return GF_INVALID_FORMAT;
-            status=raw_go_columns(r,s,&fields,&columns,&features); if (status!=GF_OK) return status;
+            status=raw_model_columns(r,s,&fields,&columns,&features); if (status!=GF_OK) return status;
             seen|=4;
         } else if (keylen==6 && !strcmp(key,"scaler")) {
             if (seen&8) return GF_INVALID_FORMAT;
@@ -2174,7 +1686,7 @@ static gf_status raw_go_model_data(json_reader *r,gf_raw_model_go_json_storage *
     result.pipeline=pipeline; *pipeline=parsed; *model=result;
     *target_name=target; *field_count=fields; *scaler_method=method; return GF_OK;
 }
-gf_status gf_raw_model_go_json_read(const char *json,size_t length,gf_raw_model_go_json_storage *s,
+gf_status gf_raw_model_json_read(const char *json,size_t length,gf_raw_model_json_storage *s,
                                      gf_pipeline *pipeline,gf_raw_model *model,gf_label *target_name,
                                      size_t *field_count,gf_scale_method *scaler_method) {
     json_reader r; unsigned seen=0; size_t keylen; char key[32],kind[32]; gf_status status;
@@ -2199,7 +1711,7 @@ gf_status gf_raw_model_go_json_read(const char *json,size_t length,gf_raw_model_
             if (seen&4) return GF_INVALID_FORMAT;
             /* The output descriptors must remain unchanged if a trailing
              * envelope field or extra bytes invalidate the document. */
-            status=raw_go_model_data(&r,s,&parsed,&result,&target,&fields,&method);
+            status=raw_model_data(&r,s,&parsed,&result,&target,&fields,&method);
             if (status!=GF_OK) return status;
             seen|=4;
         } else { status=skip(&r,0); if (status!=GF_OK) return status; }

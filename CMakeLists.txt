@@ -4,7 +4,7 @@ option(GOFAST_HOSTED "Build numeric parsing, JSON persistence and raw-record pip
 # Sources and tests are discovered like in the Makefile.
 file(GLOB GOFAST_SOURCES CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} src/*.c)
 if(NOT GOFAST_HOSTED)
-  list(REMOVE_ITEM GOFAST_SOURCES src/parse.c src/persist.c src/pipeline.c
+  list(REMOVE_ITEM GOFAST_SOURCES src/parse.c src/persist.c src/persist_online.c src/pipeline.c
        src/schema.c src/model.c src/model_logistic_state.c)
 endif()
 add_library(gofast ${GOFAST_SOURCES})

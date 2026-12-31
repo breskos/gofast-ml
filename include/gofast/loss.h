@@ -5,7 +5,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* Regression losses follow gopher-learn's per-sample definitions. Gaussian
+/* Regression losses use per-sample definitions. Gaussian
  * uses pairs of mean and log-variance outputs; interval loss uses one point
  * prediction and two quantile bounds against a single target. */
 typedef enum {

@@ -323,7 +323,7 @@ gf_status gf_gbdt_train(gf_gbdt *model,const double *data,const double *targets,
             } else if (config->loss==GF_GBDT_QUANTILE) {
                 grad[i]=w*(targets[i]>scores[i]?-alpha:1-alpha); hess[i]=w;
             } else { grad[i]=w*(scores[i]-targets[i]); hess[i]=w; }
-            /* gopher-learn stores gradients as float32; rounding alike keeps
+            /* Single precision keeps
              * the choice between nearly equal splits the same. */
             grad[i]=(float)grad[i]; hess[i]=(float)hess[i];
             if (!isfinite(grad[i]) || !isfinite(hess[i])) return GF_OVERFLOW;

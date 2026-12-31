@@ -177,7 +177,7 @@ gf_status gf_event_drift_rate(const gf_event_drift_state *state, const gf_event_
                                double base_rate, double *rate);
 gf_status gf_event_drift_completed(gf_event_drift_state *state, const gf_event_drift_config *config);
 /* Native binary checkpoint for pending predictions, replay, holdout, feedback
- * count and regression value statistics. It is not Go's service-state JSON and
+ * count and regression value statistics. It
  * does not contain model parameters, optimizer, drift detectors or history.
  * Models and optimizer must be saved separately. The format uses little-endian
  * IEEE binary64 and requires an IEEE-compatible 64-bit double implementation.

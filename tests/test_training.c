@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-/* Complete seeded training runs against the Go reference. */
+/* Complete seeded training runs against reference data. */
 #include "support.h"
 #include "gofast/batch_network.h"
 #include "gofast/loss.h"

@@ -3,13 +3,13 @@
 [![C](https://github.com/breskos/gofast-ml/actions/workflows/ci.yml/badge.svg)](https://github.com/breskos/gofast-ml/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-Machine learning for tabular data and streams in pure C99, with no dependencies outside the standard library: the models of [gopher-learn](https://github.com/breskos/gopher-learn) for programs and small devices where Go does not fit. The library never allocates memory and starts no threads; the caller owns every buffer.
+Machine learning for tabular data and streams in pure C99, with no dependencies outside the standard library: from raw records to a model that runs inside your program, keeps learning from what it sees and fits on small devices. The library never allocates memory and starts no threads; the caller owns every buffer.
 
-gofast-ml is in early development and has no release yet. The [implementation status](docs/implementation-status.md) says which modules are verified against gopher-learn v0.21.1 and which only exist; the [roadmap](ROADMAP.md) says what comes next.
+gofast-ml is in early development and has no release yet. The [implementation status](docs/implementation-status.md) says which modules are verified and which only exist; the [roadmap](ROADMAP.md) says what comes next.
 
-Verified against gopher-learn:
+Verified:
 
-- The same seed gives the same model: random streams, weights, shuffles, dropout masks, folds and samples equal those of gopher-learn
+- The same seed gives the same model on every platform: random streams, weights, shuffles, dropout masks, folds and samples
 - Gradient-boosted decision trees: histogram-based, for regression, quantiles and classification, with monotone constraints, missing values and sets of categories in the splits, sampling, early stopping, importance and TreeSHAP
 - Feed-forward networks with sigmoid, tanh, ReLU, linear and softmax activations, SGD, momentum and Adam, dropout, layer and batch normalization (with batch renormalization), learning rate schedules and early stopping
 - Custom losses for networks: absolute error, Huber, quantiles, the Gaussian likelihood, or any loss given as its gradient at the outputs; gradients with respect to the inputs and to every parameter
@@ -17,11 +17,12 @@ Verified against gopher-learn:
 - Evaluation: confusion matrix, precision, recall, F1, balanced accuracy, ROC-AUC, log loss, Brier score, reliability, RMSE, MAE and R²
 - Platt and isotonic calibration, and decision thresholds for a goal such as at most 5 % false alarms
 - Stratified splits and folds, cross-validated search for linear models, and permutation feature importance
+- Online trees: Hoeffding trees and adaptive random forests that learn one sample at a time with bounded memory and replace a tree after a drift, with drift detection by ADWIN and Page-Hinkley
 - Anomaly detection in a stream: Half-Space Trees that learn one record at a time with bounded memory
 
 Implemented, but not verified yet:
 
-- Online learning: drift detection (ADWIN, Page-Hinkley), prequential evaluation, Hoeffding trees and adaptive random forests, and a service with delayed feedback, replay, guardrails and rollback
+- Online learning: prequential evaluation, and a service with delayed feedback, replay, guardrails and rollback
 - Raw records: CSV and LIBSVM, dates, durations, units, coordinates, IP addresses and levels hidden in text, encoders with Unicode, and a pipeline from records to predictions
 - Time series features, prediction intervals, ensembles and candidate selection
 - JSON persistence for models, scalers and optimizers, float32 networks in the `GLN1` format, and ONNX export
@@ -63,7 +64,7 @@ Every function returns a `gf_status`; `gf_status_string` turns it into text. The
 
 ## Embedded systems
 
-Train with gopher-learn or gofast-ml on a computer, predict on the device. A float32 network in the `GLN1` format is read in place:
+Train on a computer, predict on the device. A float32 network in the `GLN1` format is read in place:
 
 ```c
 #include <gofast/gofast.h>
@@ -100,17 +101,16 @@ The embedded profile still needs the memory and math functions of the C library.
 | [`formatted.h`](include/gofast/formatted.h), [`datetime.h`](include/gofast/datetime.h), [`ordinal.h`](include/gofast/ordinal.h), [`ip.h`](include/gofast/ip.h), [`structured.h`](include/gofast/structured.h) | Values hidden in text |
 | [`schema.h`](include/gofast/schema.h), [`pipeline.h`](include/gofast/pipeline.h), [`model.h`](include/gofast/model.h) | Raw records in, predictions out |
 | [`persist.h`](include/gofast/persist.h), [`onnx.h`](include/gofast/onnx.h) | JSON persistence, ONNX export |
-| [`random.h`](include/gofast/random.h) | The random streams of gopher-learn |
+| [`random.h`](include/gofast/random.h) | Reproducible random streams |
 
 ## Documentation
 
 - [Implementation status](docs/implementation-status.md): what is verified, what is missing, quality gates
-- [Reference releases](docs/reference-releases.md): every gopher-learn release and what the port has of it
 - [Reference data](tests/fixtures/README.md): where the expected results of the tests come from
-- File formats: [events](docs/event-state.md), [raw linear models](docs/raw-linear-state.md), [raw logistic models](docs/raw-logistic-state.md), [gopher-learn model JSON](docs/raw-go-model-json.md)
+- File formats: [events](docs/event-state.md), [raw linear models](docs/raw-linear-state.md), [raw logistic models](docs/raw-logistic-state.md), [models](docs/model-json.md)
 - Examples: [online service](examples/online_service.c), [raw records](examples/raw_records.c); build them with `make examples`
 - [Contributing](CONTRIBUTING.md), [changelog](CHANGELOG.md), [security policy](SECURITY.md)
 
 ## License
 
-[Apache License 2.0](LICENSE). The Unicode and random number tables carry the BSD-style license of the Go project; see [NOTICE](NOTICE) and [licenses/go.txt](licenses/go.txt).
+[Apache License 2.0](LICENSE). gofast-ml has the feature set of [gopher-learn](https://github.com/breskos/gopher-learn) and is an independent library: it shares no code, files or interfaces with it. The Unicode and random number tables carry the BSD-style license of the Go project; see [NOTICE](NOTICE) and [licenses/go.txt](licenses/go.txt).

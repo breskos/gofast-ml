@@ -9,7 +9,7 @@ extern "C" {
  * classes contains IDs in [0,class_count). Output and row_scratch each hold
  * rows size_t values; class_scratch holds 2*class_count values. All arrays
  * must be distinct. The seed starts the stream of gf_random_init; partitions
- * hold the same rows as in gopher-learn. On failure scratch
+ * hold the same rows. On failure scratch
  * may change; output is not written until all class IDs have been validated. */
 gf_status gf_stratified_kfold(const size_t *classes, size_t rows, size_t class_count,
                               size_t folds, uint64_t seed, size_t *output, size_t output_count,

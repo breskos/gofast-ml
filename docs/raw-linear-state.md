@@ -3,7 +3,7 @@
 This format preserves a regression linear model with its scalar numeric
 pipeline, optional input scaler and optional target scaler. Supported column
 kinds are number, boolean, duration and missing indicator. Feature permutations, text encoders,
-structured fields, classifiers and Go full-model JSON are outside this format.
+structured fields and classifiers are outside this format.
 The model and pipeline arrays are caller-owned on read, with no heap or file
 I/O. The input must not overlap destination storage.
 
@@ -25,4 +25,4 @@ the weights are followed by one offset and then one factor per column.
 Input length, dimensions, numeric values and factors are validated before
 destination arrays or descriptors are modified. The format has no checksum or
 authentication; applications must provide integrity and version management as
-needed. It is not a gopher-learn interchange format.
+needed.

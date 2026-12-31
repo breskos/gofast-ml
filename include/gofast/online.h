@@ -33,8 +33,7 @@ gf_status gf_sample_memory_init(gf_sample_memory *memory, gf_memory_mode mode,
                                  double *storage, size_t storage_count, uint64_t seed);
 /* Adds a finite sample. On success, kept tells whether it was retained and
  * slot identifies its physical row if retained. Sample buffers must not
- * overlap storage. Reservoir selection is uniform and seed-deterministic,
- * but its random sequence differs from gopher-learn's Go implementation. */
+ * overlap storage. Reservoir selection is uniform and seed-deterministic. */
 gf_status gf_sample_memory_add(gf_sample_memory *memory,
                                 const double *input, size_t input_count,
                                 const double *target, size_t target_count,
@@ -117,7 +116,7 @@ gf_status gf_online_classification_step_controlled(gf_dense_network *network, gf
                                                     size_t *predicted_class, double *error, int *drifted,
                                                     double *scratch, size_t scratch_count);
 /* Retrain a regression network on a seeded random train/validation split of
- * retained samples. This is a bounded building block, not the complete Go
+ * retained samples. This is a bounded building block, not a complete
  * Iterate policy. The memory and network must have matching input sizes and
  * one output; at least two samples are required. No arrays may overlap. */
 gf_status gf_online_retrain_workspace(const gf_dense_network *network, const gf_sample_memory *memory,
@@ -129,7 +128,7 @@ gf_status gf_online_retrain_regression(gf_dense_network *network, const gf_sampl
                                        size_t *indices, size_t index_count);
 /* Classification retraining uses a stratified split and one-hot targets.
  * indices requires 3*retained_rows + 2*classes entries; workspace returns the
- * double and index capacities. This is not the complete Go Iterate policy. */
+ * double and index capacities. This is not a complete Iterate policy. */
 gf_status gf_online_retrain_classification_workspace(const gf_dense_network *network,
                                                       const gf_sample_memory *memory, size_t batch_size,
                                                       size_t *scratch_doubles, size_t *scratch_indices);

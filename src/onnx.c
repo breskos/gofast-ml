@@ -154,7 +154,7 @@ static gf_status encode_opset(pb_writer *w,const void *arg) {
 }
 static gf_status encode_metadata(pb_writer *w,const void *arg) {
     gf_status s; (void)arg;
-    s=field_string(w,1,"gopher-learn"); return s==GF_OK?field_string(w,2,"network"):s;
+    s=field_string(w,1,"gofast-ml"); return s==GF_OK?field_string(w,2,"network"):s;
 }
 static gf_status encode_model(pb_writer *w,const void *arg) {
     const gf_dense_network *net=(const gf_dense_network *)arg; size_t pred,train,i; gf_status s;
@@ -305,7 +305,7 @@ static gf_status encode_ml_opset(pb_writer *w,const void *arg) {
 }
 static gf_status encode_tree_metadata(pb_writer *w,const void *arg) {
     gf_status status; (void)arg;
-    status=field_string(w,1,"gopher-learn"); return status==GF_OK?field_string(w,2,"gbdt"):status;
+    status=field_string(w,1,"gofast-ml"); return status==GF_OK?field_string(w,2,"gbdt"):status;
 }
 static gf_status validate_gbdt_model(const gf_gbdt *model) {
     size_t i,j;

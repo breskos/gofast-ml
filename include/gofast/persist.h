@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #ifndef GOFAST_PERSIST_H
 #define GOFAST_PERSIST_H
+#include "gofast/anomaly.h"
+#include "gofast/hoeffding.h"
 #include "gofast/scaler.h"
 #include "gofast/nn.h"
 #include "gofast/cluster.h"
@@ -11,7 +13,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* Read/write gopher-learn's versioned JSON scaler envelope (versions 2 and 3
+/* Read/write versioned JSON scaler envelope (versions 2 and 3
  * for reading, version 2 for writing). Arrays are caller-owned, distinct and
  * have at least capacity entries. On read failure arrays may be modified;
  * method and dimensions change only on success. Unknown JSON fields are
@@ -32,7 +34,7 @@ typedef struct {
     gf_label *labels; size_t label_capacity;
     char *label_bytes; size_t label_byte_capacity;
 } gf_network_json_storage;
-/* Read a gopher-learn JSON network envelope (versions 1..3) into borrowed
+/* Read a JSON network envelope (versions 1..3) into borrowed
  * caller-owned storage. Nonzero per-layer dropout and batch normalization are
  * not represented by gf_dense_network and are rejected. Label bytes are UTF-8
  * spans, not NUL-terminated. Storage must be distinct and may be modified on
@@ -50,7 +52,7 @@ gf_status gf_network_json_read_inference(const char *json, size_t length, gf_net
 /* Training-capable batch-normalized reader. The batch layer and state arrays
  * each need at least storage->layer_capacity entries. Layer normalization is
  * not supported in this path. Batch arrays are borrowed from parameter storage;
- * optimizer and random state are not stored in gopher-learn network JSON. */
+ * optimizer and random state are not stored in network JSON. */
 gf_status gf_batch_network_json_read(const char *json, size_t length, gf_network_json_storage *storage,
                                       gf_batch_layer *batch_layers, gf_batchnorm *batch_states,
                                       size_t batch_capacity, uint64_t random_seed,
@@ -60,8 +62,7 @@ gf_status gf_batch_network_json_size(const gf_batch_network *network, const gf_l
                                       size_t label_count, size_t *size);
 gf_status gf_batch_network_json_write(const gf_batch_network *network, const gf_label *labels,
                                        size_t label_count, char *output, size_t capacity, size_t *written);
-/* Native gofast-ml optimizer checkpoint, version 1 (not the gopher-learn
- * optimizer JSON format). Store the network and batch-network RNG state
+/* Native gofast-ml optimizer checkpoint, version 1. Store the network and batch-network RNG state
  * separately. On read, first and second are distinct caller-owned arrays with
  * capacity doubles; SGD needs neither, momentum needs first, Adam needs both.
  * Arrays may change on failure; optimizer changes only on success. The saved
@@ -73,22 +74,6 @@ gf_status gf_optimizer_json_read(const char *json, size_t length, gf_optimizer *
 gf_status gf_optimizer_json_size(const gf_optimizer *optimizer, size_t *size);
 gf_status gf_optimizer_json_write(const gf_optimizer *optimizer, char *output,
                                    size_t capacity, size_t *written);
-/* gopher-learn optimizer envelope (versions 2/3 on read, 2 on write), for a
- * dense network without batch normalization. The network supplies the mapping
- * from Go's parameter-slice keys to C's flattened optimizer arrays. Adam maps
- * must either be empty or contain all applicable keys with the same step count;
- * unequal or partially initialized Go Adam states cannot be represented by the
- * C optimizer and are rejected. Momentum may have missing keys. The reader
- * needs 4*network->count bytes of caller-owned marker storage; moment arrays
- * need train_doubles-2*predict_doubles entries. Arrays and markers may change
- * on failure, while optimizer changes only on success. Clip norm and weight
- * decay are not stored in Go's optimizer and are set to zero on read. */
-gf_status gf_optimizer_go_json_read(const char *json, size_t length, const gf_dense_network *network,
-                                     gf_optimizer *optimizer, double *first, double *second,
-                                     size_t capacity, unsigned char *markers, size_t marker_capacity);
-gf_status gf_optimizer_go_json_size(const gf_dense_network *network, const gf_optimizer *optimizer, size_t *size);
-gf_status gf_optimizer_go_json_write(const gf_dense_network *network, const gf_optimizer *optimizer,
-                                      char *output, size_t capacity, size_t *written);
 /* Write a version-2 network envelope. Labels must be valid UTF-8 byte spans.
  * Output buffers must not overlap any model or label storage. Per-layer
  * dropout and batch-normalization are not represented by this network type. */
@@ -96,7 +81,7 @@ gf_status gf_network_json_size(const gf_dense_network *network, const gf_label *
                                size_t label_count, size_t *size);
 gf_status gf_network_json_write(const gf_dense_network *network, const gf_label *labels,
                                 size_t label_count, char *output, size_t capacity, size_t *written);
-/* Version-2/3 gopher-learn k-means envelopes. Centroids are read row-major;
+/* Version-2/3 k-means envelopes. Centroids are read row-major;
  * cluster and feature counts, and report change only on success. Storage may
  * be overwritten on errors. JSON conventions match the scaler functions. */
 gf_status gf_kmeans_json_read(const char *json, size_t length, double *centroids, size_t capacity,
@@ -130,7 +115,7 @@ typedef struct {
     char *label_bytes; size_t label_byte_capacity;
 } gf_logistic_json_storage;
 /* Version-2/3 logistic-regression JSON. Labels are UTF-8 byte spans; optional
- * feature names are ignored. The Go format does not store loss; report.loss
+ * feature names are ignored. The format does not store the loss; report.loss
  * is set to zero on read. Storage may be overwritten on errors. */
 gf_status gf_logistic_json_read(const char *json, size_t length, gf_logistic_json_storage *storage,
                                  size_t *classes, size_t *features, gf_logistic_report *report);
@@ -147,21 +132,45 @@ typedef struct {
     gf_label *labels; size_t label_capacity;
     char *label_bytes; size_t label_byte_capacity;
 } gf_gbdt_json_storage;
-/* Read version-2/3 gopher-learn GBDT JSON into distinct caller-owned arrays.
+/* Read version-2/3 GBDT JSON into distinct caller-owned arrays.
  * Feature names, training configuration and aggregate gain are not retained;
  * node gain/cover, missing directions and categorical splits are retained.
  * Tree child indices must be nonnegative even on leaves. Storage may change
  * on failure; model and label_count change only on success. */
 gf_status gf_gbdt_json_read(const char *json, size_t length, gf_gbdt_json_storage *storage,
                              gf_gbdt *model, size_t *label_count);
-/* Write a version-2 gopher-learn GBDT envelope. labels has model->classes
+/* Write a version-2 GBDT envelope. labels has model->classes
  * UTF-8 spans for classification and is NULL with count 0 for regression.
- * Trees must use the strict Go tree layout: each non-root node has one parent,
+ * Trees must use the strict tree layout: each non-root node has one parent,
  * children follow their parent, and categorical codes lie in [0,254]. Other
  * feature names and training configuration are not included. */
 gf_status gf_gbdt_json_size(const gf_gbdt *model, const gf_label *labels, size_t label_count, size_t *size);
 gf_status gf_gbdt_json_write(const gf_gbdt *model, const gf_label *labels, size_t label_count,
                               char *output, size_t capacity, size_t *written);
+/* Adaptive random forests (kind "forest"), with
+ * the state of detectors, background trees and random numbers: a forest read
+ * back learns on exactly as the saved one. labels has one entry per class.
+ * To read, get the configuration, size the storage with
+ * gf_hoeffding_forest_requirements, then read. The forest changes only on
+ * success; storage may be overwritten on failure. */
+gf_status gf_hoeffding_forest_json_size(const gf_hoeffding_forest *forest, const gf_label *labels,
+                                        size_t label_count, size_t *size);
+gf_status gf_hoeffding_forest_json_write(const gf_hoeffding_forest *forest, const gf_label *labels,
+                                         size_t label_count, char *output, size_t capacity, size_t *written);
+gf_status gf_hoeffding_forest_json_config(const char *json, size_t length,
+                                          gf_hoeffding_forest_config *config, size_t *label_count);
+gf_status gf_hoeffding_forest_json_read(const char *json, size_t length, gf_hoeffding_forest *forest,
+                                        gf_hoeffding_member *members, size_t member_count,
+                                        const gf_hoeffding_storage *storage,
+                                        gf_label *labels, size_t label_capacity, char *text, size_t text_capacity);
+/* Half-space tree detectors (kind "anomaly").
+ * Size the storage of a reader with gf_hst_workspace from the configuration. */
+gf_status gf_hst_json_size(const gf_hst *detector, size_t *size);
+gf_status gf_hst_json_write(const gf_hst *detector, char *output, size_t capacity, size_t *written);
+gf_status gf_hst_json_config(const char *json, size_t length, gf_hst_config *config, size_t *dimensions);
+gf_status gf_hst_json_read(const char *json, size_t length, gf_hst *detector,
+                           double *storage, size_t storage_count, uint32_t *dimension_storage,
+                           size_t dimension_count, uint32_t *mass_storage, size_t mass_count);
 #ifdef __cplusplus
 }
 #endif

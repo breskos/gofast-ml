@@ -4,7 +4,7 @@ Thanks for your interest in gofast-ml! Contributions of all sizes are welcome: b
 
 ## Scope
 
-gofast-ml brings the models of [gopher-learn](https://github.com/breskos/gopher-learn) v0.21.1 to C. Before working on a larger feature, check the [roadmap](ROADMAP.md) and the [implementation status](docs/implementation-status.md) and open an issue to discuss it.
+gofast-ml aims at the feature set of [gopher-learn](https://github.com/breskos/gopher-learn) v0.21.1 as an independent C library. Bindings to it or files shared with it are out of scope. Before working on a larger feature, check the [roadmap](ROADMAP.md) and the [implementation status](docs/implementation-status.md) and open an issue to discuss it.
 
 ## Ground rules
 

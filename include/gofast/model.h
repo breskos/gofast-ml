@@ -40,7 +40,7 @@ typedef struct { double value; size_t class_index; gf_label label; } gf_model_pr
  * For GBDT, callers must first validate the entire tree with gf_gbdt_validate.
  * Classification requires one label per output; regression requires one
  * output. Calibration and threshold selection are classification-only.
- * This descriptor does not yet include intervals, series or Go's
+ * This descriptor does not yet include intervals, series or the
  * full-model JSON persistence. */
 gf_status gf_raw_model_validate(const gf_raw_model *model);
 /* Encode positional fields and predict. Classification scores has exactly
@@ -120,7 +120,7 @@ gf_status gf_raw_model_score_records(const gf_raw_model *model, const gf_text_sp
 /* Native binary checkpoint for a regression linear model and its numeric
  * pipeline (number, boolean, duration and missing-indicator columns only),
  * without a feature permutation.
- * It excludes categorical encoders, labels, intervals and Go full-model JSON.
+ * It excludes categorical encoders, labels, and intervals.
  * Uses little-endian IEEE binary64 and a caller-provided byte buffer; no heap
  * or filesystem is used. All storage must be distinct. */
 gf_status gf_raw_linear_state_size(const gf_raw_model *model, size_t *bytes);
@@ -137,7 +137,7 @@ gf_status gf_raw_linear_state_read(const void *input, size_t length,
 /* Native binary checkpoint for a numeric logistic raw model. Supported
  * pipeline columns match the raw linear checkpoint. Labels are preserved as
  * byte spans; calibration and feature permutations are not included. The
- * format is separate from Go's full-model JSON. */
+ * format is binary. */
 gf_status gf_raw_logistic_state_size(const gf_raw_model *model, size_t *bytes);
 gf_status gf_raw_logistic_state_write(const gf_raw_model *model, void *output, size_t capacity, size_t *written);
 /* All destination arrays are caller-owned, distinct and may be changed only
@@ -151,8 +151,8 @@ gf_status gf_raw_logistic_state_read(const void *input, size_t length,
                                      gf_label *labels, size_t label_capacity,
                                      char *label_bytes, size_t label_byte_capacity,
                                      gf_pipeline *pipeline, gf_raw_model *model);
-/* Write a gopher-learn v2 "model" JSON document for the scalar numeric
- * linear/logistic subset. field_names maps input-column indices to Go record
+/* Write a "model" JSON document for the scalar numeric
+ * linear/logistic subset. field_names maps input-column indices to record
  * names; target_name is the name of the predicted field. Number, formatted
  * number, vector, coordinates, boolean, duration and adjacent missing-indicator columns are supported, optionally
  * with a feature scaler. Text encoders, calibration, thresholds, target
@@ -160,11 +160,11 @@ gf_status gf_raw_logistic_state_read(const void *input, size_t length,
  * if the pipeline has a scaler. JSON uses the C numeric locale. The output
  * ends in newline, without a NUL byte. Input and output storage must be
  * distinct. Hosted profile only. */
-gf_status gf_raw_model_go_json_size(const gf_raw_model *model,
+gf_status gf_raw_model_json_size(const gf_raw_model *model,
                                     const gf_label *field_names, size_t field_name_count,
                                     gf_label target_name, gf_scale_method scaler_method,
                                     size_t *bytes);
-gf_status gf_raw_model_go_json_write(const gf_raw_model *model,
+gf_status gf_raw_model_json_write(const gf_raw_model *model,
                                      const gf_label *field_names, size_t field_name_count,
                                      gf_label target_name, gf_scale_method scaler_method,
                                      char *output, size_t capacity, size_t *written);
@@ -185,8 +185,8 @@ typedef struct {
     gf_pipeline_vector *vectors; size_t vector_capacity;
     double *vector_fills; size_t vector_fill_capacity;
     gf_pipeline_coordinates *coordinates; size_t coordinate_capacity;
-} gf_raw_model_go_json_storage;
-/* Read version-2 or version-3 gopher-learn model JSON for the same scalar
+} gf_raw_model_json_storage;
+/* Read version-2 or version-3 model JSON for the same scalar
  * numeric linear/logistic subset. Input field positions follow the order of
  * columns in the JSON document; field_names gives those names for binding
  * records. The returned model and pipeline borrow every storage array.
@@ -194,8 +194,8 @@ typedef struct {
  * Unsupported model components and column formats are rejected. Storage
  * may be partially modified on failure; descriptors and outputs change only
  * after the complete document validates. Hosted profile only. */
-gf_status gf_raw_model_go_json_read(const char *json, size_t length,
-                                    gf_raw_model_go_json_storage *storage,
+gf_status gf_raw_model_json_read(const char *json, size_t length,
+                                    gf_raw_model_json_storage *storage,
                                     gf_pipeline *pipeline, gf_raw_model *model,
                                     gf_label *target_name, size_t *field_count,
                                     gf_scale_method *scaler_method);

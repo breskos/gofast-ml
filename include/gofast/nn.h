@@ -43,14 +43,14 @@ gf_status gf_dense_requirements(const gf_dense_network *net, size_t *predict_dou
                                 size_t *train_doubles);
 /* Initialize existing caller-owned parameters, resetting biases to zero.
  * AUTO selects He uniform for ReLU and Glorot uniform otherwise. The weights
- * come from the stream of gf_random_init and equal those of gopher-learn. */
+ * come from the stream of gf_random_init. */
 gf_status gf_dense_initialize(gf_dense_network *net, gf_initializer initializer, uint64_t seed);
 /* Polyak average destination parameters with source: destination becomes
  * (1-tau)*destination + tau*source. Shapes and normalization must match;
  * activations need not. Storage must be identical or entirely distinct.
  * All updates are checked before any parameters are changed. */
 gf_status gf_dense_blend(gf_dense_network *destination, const gf_dense_network *source, double tau);
-/* Export a dense network in the gopher-learn GLN1 float32 format. Labels are
+/* Export a dense network in the GLN1 float32 format. Labels are
  * optional; if supplied, label_count must equal the number of outputs. The
  * output bytes cannot alias model or label storage. Non-finite or out-of-range
  * coefficients fail. */
@@ -156,7 +156,7 @@ gf_status gf_dense_train_weighted(gf_dense_network *net, const double *inputs, s
                                   double *scratch, size_t scratch_count);
 /* Inverted dropout on all hidden layers, with an explicit caller-owned random
  * state. drop must be in [0,1); scratch needs train_doubles+predict_doubles.
- * Masks are drawn layer by layer for the whole batch, as in gopher-learn.
+ * Masks are drawn layer by layer for the whole batch.
  * Random state and model are unchanged if the update fails. This operation
  * does not take sample weights. */
 gf_status gf_dense_train_dropout(gf_dense_network *net, const double *inputs, size_t input_values,
@@ -193,7 +193,7 @@ typedef struct {
 } gf_fit_hooks;
 /* Fixed-size scratch for fit, including space for dropout masks: indices must have rows entries. The seed starts
  * the stream of gf_random_init, which orders the rows of every epoch and then
- * draws its dropout masks, as in gopher-learn. */
+ * draws its dropout masks. */
 gf_status gf_dense_fit_workspace(const gf_dense_network *net, size_t rows,
                                  size_t batch_size, size_t *scratch_doubles);
 /* Row-major data. Validation pointers may be NULL only if validation_rows=0;

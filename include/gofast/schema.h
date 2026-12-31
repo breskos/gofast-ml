@@ -45,7 +45,7 @@ typedef struct {
     char *scratch; size_t scratch_capacity;
     char *combination; size_t combination_capacity;
 } gf_schema_text_storage;
-/* Go-inspired defaults for automatic UTF-8 text-encoder selection and fit. */
+/* Defaults for automatic UTF-8 text-encoder selection and fit. */
 gf_status gf_schema_text_config_default(gf_schema_text_config *config);
 /* Fit and attach an encoder for one text schema using only selected records.
  * indices=NULL selects the first selected_count rows. `documents` is scratch
@@ -86,7 +86,7 @@ gf_status gf_schema_fit_structured(gf_schema_column *schema, size_t field,
                                     gf_structured_dictionary_storage *storages, size_t storage_count,
                                     gf_text_span *column_values, size_t value_capacity);
 /* Extract classification labels from selected training records, trim ASCII
- * whitespace, deduplicate and sort by UTF-8 bytes like Go string order.
+ * whitespace, deduplicate and sort by UTF-8 bytes.
  * Output spans borrow the input records. Empty labels are invalid. Unicode
  * whitespace trimming is not yet supported. labels may change on failure. */
 gf_status gf_schema_fit_labels(const gf_text_span *records, size_t record_count, size_t fields,
@@ -128,7 +128,7 @@ gf_status gf_schema_one_hot_targets(const gf_text_span *records, size_t record_c
  * otherwise a blank causes nonnumeric values to fall back to text. Plain
  * numeric values with leading zeros are treated as text. duration_hint makes
  * time-only values prefer duration. Some structured text types are detected;
- * name hints, ordinal refinement and the remaining Go layouts require the
+ * name hints, ordinal refinement and the remaining layouts require the
  * named variant below or are not yet supported. */
 gf_status gf_schema_detect(const gf_text_span *values, size_t count, int impute_missing, int duration_hint,
                             gf_schema_column *column, const char **pointers, size_t *lengths,
@@ -167,7 +167,7 @@ gf_status gf_schema_fit_ordinal_impute(const gf_schema_column *column, const gf_
 /* Fit the median from selected training values (0 when none are parseable),
  * and indicate whether any selected value is missing. indices=NULL selects
  * values[0..selected_count); otherwise each index addresses values_count.
- * Invalid nonmissing values are skipped as in gopher-learn. scratch has at
+ * Invalid nonmissing values are skipped. scratch has at
  * least selected_count doubles and is modified. */
 gf_status gf_schema_fit_impute(const gf_schema_column *column, const gf_text_span *values,
                                 size_t values_count, const size_t *indices, size_t selected_count,

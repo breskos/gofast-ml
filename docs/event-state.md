@@ -4,8 +4,7 @@ The event-state API stores a bounded online service's pending predictions,
 replay samples, holdout samples, first-feedback count and regression outlier
 statistics in a caller-supplied byte buffer. It uses no filesystem, heap,
 threads or external library. Save and restore the network, optimizer, task
-configuration and label mapping separately. This native format is not the
-JSON service state used by gopher-learn.
+configuration and label mapping separately.
 
 The caller provides a monotonic time at save and a monotonic time and elapsed
 real time at restore. Pending lifetimes are stored relative to save time;
