@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "gofast/anomaly.h"
+#include "gofast/random.h"
 #include <math.h>
 #include <string.h>
 
@@ -47,16 +48,10 @@ gf_status gf_hst_init(gf_hst *det,size_t d,const gf_hst_config *config,double *s
     out.dimensions_by_node=dim_storage; out.mass=mass_storage;
     *det=out; return GF_OK;
 }
-static uint64_t random64(uint64_t *state) {
-    uint64_t z=(*state+=UINT64_C(0x9e3779b97f4a7c15));
-    z=(z^(z>>30))*UINT64_C(0xbf58476d1ce4e5b9);
-    z=(z^(z>>27))*UINT64_C(0x94d049bb133111eb);
-    return z^(z>>31);
-}
-static gf_status node(gf_hst *d,size_t base,size_t i,uint64_t *rng) {
+static gf_status node(gf_hst *d,size_t base,size_t i,gf_random *rng) {
     size_t q; double mid,old; gf_status status;
     if (i>=d->internal) return GF_OK;
-    q=(size_t)(random64(rng)%d->dimensions);
+    q=(size_t)gf_random_below(rng,d->dimensions);
     mid=d->work_low[q]*.5+d->work_high[q]*.5;
     if (!isfinite(mid)) return GF_OVERFLOW;
     d->dimensions_by_node[base+i]=(uint32_t)q; d->splits[base+i]=mid;
@@ -67,7 +62,7 @@ static gf_status node(gf_hst *d,size_t base,size_t i,uint64_t *rng) {
 }
 static gf_status build(gf_hst *d) {
     size_t i,q,t,from=d->ready?d->config.window/2:0;
-    double *current=d->windows[d->current_window]; uint64_t rng=d->config.seed^(d->builds+1);
+    double *current=d->windows[d->current_window]; gf_random rng;
     for (q=0;q<d->dimensions;++q) { d->low[q]=INFINITY; d->high[q]=-INFINITY; }
     for (i=from;i<d->config.window;++i) for (q=0;q<d->dimensions;++q) {
         double v=current[i*d->dimensions+q];
@@ -75,11 +70,11 @@ static gf_status build(gf_hst *d) {
         if (v>d->high[q]) d->high[q]=v;
     }
     if (d->builds==UINT64_MAX) return GF_OVERFLOW;
-    ++d->builds;
+    ++d->builds; gf_random_seed(&rng,d->config.seed,d->builds);
     for (t=0;t<d->config.trees;++t) {
         gf_status status;
         for (q=0;q<d->dimensions;++q) {
-            double span=d->high[q]-d->low[q],u=(double)(random64(&rng)>>11)*(1.0/9007199254740992.0),s,ext;
+            double span=d->high[q]-d->low[q],u=gf_random_uniform(&rng),s,ext;
             if (!isfinite(span)) return GF_OVERFLOW;
             if (span==0) span=fmax(fabs(d->low[q]),1);
             s=d->low[q]+u*span; ext=2*fmax(u,1-u)*span;

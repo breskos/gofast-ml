@@ -11,6 +11,8 @@ add_library(gofast ${GOFAST_SOURCES})
 target_include_directories(gofast PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
 target_compile_features(gofast PUBLIC c_std_99)
 if(NOT MSVC)
+  # Fused multiply-add would make results depend on the CPU.
+  target_compile_options(gofast PRIVATE -ffp-contract=off)
   target_link_libraries(gofast PUBLIC m)
 endif()
 include(CTest)

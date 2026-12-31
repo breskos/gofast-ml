@@ -13,8 +13,8 @@ subsets and open gaps; the [roadmap](ROADMAP.md) groups them by release.
    and third-party runtime libraries. Pass storage and scratch buffers from
    callers; check capacities, ownership, integer overflow and non-finite data.
 3. Add tests for successful paths, malformed inputs and boundary conditions.
-   For Go compatibility, pin fixtures to the v0.21.1 tag and state numeric
-   tolerances. The repository's release goal is at least 99% measured C
+   Compare with the reference data in [`tests/fixtures`](tests/fixtures/README.md)
+   and state numeric tolerances. The repository holds C code and data only. The repository's release goal is at least 99% measured C
    library line coverage with meaningful assertions.
 4. Update the README, implementation status and roadmap when behavior or
    compatibility changes. Do not claim a complete milestone based on a
@@ -27,11 +27,11 @@ make
 make HOSTED=0
 make test
 make sanitize
-make coverage LLVM_COV="$(xcrun --find llvm-cov)" LLVM_PROFDATA="$(xcrun --find llvm-profdata)"
+make coverage
 ```
 
-The final command shows the macOS/Xcode form. On other systems, install
-compatible LLVM tools and pass their paths or put them in `PATH`. Coverage
+Coverage needs Clang, `llvm-cov` and `llvm-profdata` in `PATH` (or through
+`xcrun` on macOS); set `LLVM_COV` and `LLVM_PROFDATA` to use others. It
 currently fails its 99% gate; see the implementation status. CMake is also
 supported, but its cross-platform builds still need validation.
 

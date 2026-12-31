@@ -5,6 +5,8 @@ CC ?= cc
 AR ?= ar
 CFLAGS ?= -O2
 WARN = -std=c99 -Wall -Wextra -Wpedantic -Werror
+# Fused multiply-add changes the last bits, so results would depend on the CPU.
+FLOAT = -ffp-contract=off
 CPPFLAGS += -Iinclude
 DEPFLAGS = -MMD -MP
 HOSTED ?= 1
@@ -38,14 +40,14 @@ all: $(BUILD)/libgofast.a
 $(BUILD) $(BUILD)/examples:
 	mkdir -p $@
 $(BUILD)/%.o: src/%.c | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(DEPFLAGS) -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLOAT) $(WARN) $(DEPFLAGS) -c $< -o $@
 $(BUILD)/libgofast.a: $(OBJECTS)
 	rm -f $@
 	$(AR) rcs $@ $^
 $(BUILD)/test_%: tests/test_%.c $(BUILD)/libgofast.a
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(DEPFLAGS) $< $(BUILD)/libgofast.a -lm -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLOAT) $(WARN) $(DEPFLAGS) $< $(BUILD)/libgofast.a -lm -o $@
 $(BUILD)/examples/%: examples/%.c $(BUILD)/libgofast.a | $(BUILD)/examples
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(DEPFLAGS) $< $(BUILD)/libgofast.a -lm -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLOAT) $(WARN) $(DEPFLAGS) $< $(BUILD)/libgofast.a -lm -o $@
 $(BUILD)/check_coverage: tools/check_coverage.c | $(BUILD)
 	$(CC) -O2 $(WARN) $< -o $@
 

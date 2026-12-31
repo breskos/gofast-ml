@@ -176,7 +176,7 @@ Inference uses double-precision math for some operations to match the reference,
 which may be slow on microcontrollers without double-precision hardware.
 
 The existing tests cover only part of the current library. Measured line
-coverage is 17.56%, below the 99% goal; see the
+coverage is 40.60%, below the 99% goal; see the
 [implementation status](docs/implementation-status.md).
 
 ## Build and test
@@ -186,7 +186,7 @@ make
 make HOSTED=0                 # embedded core; output in build/embedded
 make test
 make sanitize                 # compiler with AddressSanitizer and UBSan
-make coverage                 # Clang, llvm-cov, llvm-profdata and Python 3
+make coverage                 # Clang, llvm-cov and llvm-profdata
 ```
 
 Or use CMake: `cmake -S . -B build && cmake --build build && ctest --test-dir build`.
@@ -220,7 +220,8 @@ v0.21.1 and is used to check interoperability against its output.
 The caller chooses the maximum tree size and owns its memory. This example
 uses one precomputed split candidate; use `gf_hoeffding_quantile_matrix` to
 choose candidates from warm-up data. In production, check each returned status.
-The implementation and its compatibility with gopher-learn are not yet tested.
+Compatibility with gopher-learn is tested for the modules listed as verified in
+the [implementation status](docs/implementation-status.md), and not for others.
 
 ```c
 #include <gofast/hoeffding.h>

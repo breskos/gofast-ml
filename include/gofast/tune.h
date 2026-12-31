@@ -19,8 +19,8 @@ gf_status gf_tune_grid_count(const gf_tune_axis *axes, size_t dimensions, size_t
 gf_status gf_tune_grid(const gf_tune_axis *axes, size_t dimensions,
                         double *candidates, size_t capacity, size_t *count);
 /* Seeded sample without replacement. workspace has total entries; output
- * has selected entries and must not overlap workspace. The Go and C random
- * streams are different. */
+ * has selected entries and must not overlap workspace. The seed starts
+ * the stream of gf_random_init. Selecting everything keeps the order. */
 gf_status gf_tune_sample(size_t total, size_t selected, uint64_t seed,
                           size_t *output, size_t *workspace);
 /* Evaluate every candidate on the same fold assignments. The callback owns

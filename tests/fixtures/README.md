@@ -13,6 +13,12 @@ format. Values are printed with enough digits to restore the same binary64.
 
 `*.gln` files are networks in gopher-learn's binary `GLN1` format.
 
-Random streams differ between both libraries. Where training uses random
-numbers, the data are chosen so that the result does not depend on them, or
-the test compares quality instead of exact values.
+The library reproduces the random streams of the reference (see
+[`random.h`](../../include/gofast/random.h)), so seeded training is compared
+directly. Tolerances only cover rounding: the order of additions differs in
+places, for example where the reference works in parallel.
+
+The data were computed without fused multiply-add, as the reference behaves on
+amd64. On arm64 it fuses `a*b+c`, which changes the last bits; half-space
+trees, whose cuts can fall exactly on the range of the data, show the effect.
+The library is built with `-ffp-contract=off` for the same reason.

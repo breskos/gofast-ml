@@ -17,7 +17,9 @@ float64 inference, initialization, SGD, momentum and Adam
 regression metrics and scalers (parts of 0.5), Page-Hinkley and fixed-capacity
 ADWIN detection (parts of 0.6), linear and logistic training, k-means and PCA
 (parts of 0.9), and binary calibration and threshold selection (parts of 0.14).
-The newer classic-model and calibration code has not yet been tested; none of
+Classic models, calibration, boosted trees and dense-network training are now
+checked against reference data; the streaming, raw-record, persistence and ONNX
+code mostly is not. None of
 these features imply complete package parity.
 
 ## Milestones
@@ -79,7 +81,7 @@ these features imply complete package parity.
    each fold; other models still need caller-supplied training and scoring.
 6. **0.9 classic models** — ridge and logistic training, k-means and PCA,
    inference, evaluation and persistence. Weighted regression, logistic L-BFGS,
-   k-means, silhouette and PCA are implemented but not yet tested against Go;
+   k-means, silhouette and PCA are implemented and match the reference data;
    k-means, PCA, linear and logistic JSON persistence also exists; other formats and full model
    integration are still outstanding.
 7. **0.10 online service** — delayed feedback, corrections, bounded replay,
