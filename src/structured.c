@@ -112,7 +112,8 @@ gf_status gf_url_parse(const char *text,size_t length,char *storage,size_t capac
         if (!in_segment) { in_segment=1; ++depth; }
         if (depth==1) {
             if (storage) { if (first_len>=capacity) return GF_BUFFER_TOO_SMALL; storage[first_len]= (char)c; }
-            if (first_len==SIZE_MAX) return GF_OVERFLOW; ++first_len;
+            if (first_len==SIZE_MAX) return GF_OVERFLOW;
+            ++first_len;
         }
     }
     result.first_path.length=first_len; result.path_depth=depth; result.https=https; *out=result; return GF_OK;

@@ -1,0 +1,31 @@
+name: Bug report
+description: Report a reproducible correctness or portability problem
+title: "bug: "
+labels: [bug]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Include expected and actual behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Minimal reproduction
+      description: Provide a small C example, input data and commands.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, compiler/version, architecture and hosted or embedded profile.
+    validations:
+      required: true
+  - type: textarea
+    id: reference
+    attributes:
+      label: gopher-learn comparison
+      description: If relevant, include the v0.21.1 behavior and tolerance.

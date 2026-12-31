@@ -41,6 +41,9 @@ Meilenstein der [Roadmap](../ROADMAP.md) ist abgeschlossen.
   bestanden; `make HOSTED=0` — erfolgreich. Diese Tests erfassen überwiegend ältere
   Module. Neue Rohmodell-, JSON-, Baum- und Servicepfade haben noch keine
   angemessenen dauerhaften Tests.
+- In einem lokalen Linux-Alpine/GCC-Container: `make test` sowie Hosted- und
+  Embedded-CMake-Build einschließlich `ctest` erfolgreich. Die GitHub-CI
+  muss die Änderungen dieses PR zusätzlich bestätigen.
 - Lokal: `make coverage` mit Xcode-`llvm-cov`/`llvm-profdata` — **17,56 %
   Zeilenabdeckung**, Gate 99 % **nicht erreicht**. Der PR darf nicht als
   vollständig oder releasefähig betrachtet werden. Das normale `make
@@ -49,8 +52,7 @@ Meilenstein der [Roadmap](../ROADMAP.md) ist abgeschlossen.
   Imputation/Indikator, formatierte Zahlen, Vektor, Koordinaten) wurden lokal
   mit `persist.ReadModel`/`WriteModel` der Referenz durchgeführt. Diese
   temporären Checks sind noch keine eingecheckten Regressionstests.
-- Fuzzing, CMake/CI auf den Zielplattformen (CMake war lokal nicht
-  installiert), vollständige
+- Fuzzing, CI auf den Zielplattformen, vollständige
   Referenzvergleiche und Leistungs-/RAM-/Binary-Size-Messungen auf MCU,
   Raspberry Pi und weiteren Edge-Geräten stehen noch aus. Es gibt keinen
   belegten Geschwindigkeitsvorteil gegenüber Go.

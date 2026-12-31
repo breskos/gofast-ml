@@ -70,7 +70,8 @@ static gf_status parse_decimal(const char *s,size_t start,size_t end,char decima
         if (c>='0' && c<='9') {
             if (decimal_seen) { n+=(c-'0')*fraction; fraction*=.1; ++frac_digits; }
             else { n=n*10+(c-'0'); ++group; ++integer_digits; }
-            if (!isfinite(n)) return GF_OVERFLOW; ++p; continue;
+            if (!isfinite(n)) return GF_OVERFLOW;
+            ++p; continue;
         }
         if (c==decimal && !decimal_seen) {
             if (groups && group!=3) return GF_INVALID_FORMAT;

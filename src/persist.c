@@ -337,7 +337,8 @@ static gf_status network_layer(json_reader *r, gf_network_json_storage *s,
         } else if (keylen==7 && !strcmp(key,"dropout")) {
             if (seen&256) return GF_INVALID_FORMAT;
             status=number(r,&dropout); if (status!=GF_OK) return status;
-            if (dropout<0 || dropout>=1 || (!mode && dropout!=0)) return GF_INVALID_FORMAT; seen|=256;
+            if (dropout<0 || dropout>=1 || (!mode && dropout!=0)) return GF_INVALID_FORMAT;
+            seen|=256;
         } else if (keylen==10 && !strcmp(key,"batch_norm")) {
             if (seen&512) return GF_INVALID_FORMAT;
             ws(r);
@@ -1955,7 +1956,8 @@ gf_status gf_raw_model_go_json_size(const gf_raw_model *model,const gf_label *fi
     json_writer writer={NULL,0}; gf_status status;
     if (!bytes) return GF_INVALID_ARGUMENT;
     status=raw_go_model_write(&writer,model,field_names,field_name_count,target_name,scaler_method);
-    if (status==GF_OK) *bytes=writer.count; return status;
+    if (status==GF_OK) *bytes=writer.count;
+    return status;
 }
 gf_status gf_raw_model_go_json_write(const gf_raw_model *model,const gf_label *field_names,
                                       size_t field_name_count,gf_label target_name,gf_scale_method scaler_method,
@@ -1967,7 +1969,8 @@ gf_status gf_raw_model_go_json_write(const gf_raw_model *model,const gf_label *f
     if (capacity<required) return GF_BUFFER_TOO_SMALL;
     writer.out=output; writer.count=0;
     status=raw_go_model_write(&writer,model,field_names,field_name_count,target_name,scaler_method);
-    if (status==GF_OK) *written=writer.count; return status;
+    if (status==GF_OK) *written=writer.count;
+    return status;
 }
 
 static gf_status raw_go_column(json_reader *r,gf_raw_model_go_json_storage *s,
@@ -2175,7 +2178,7 @@ gf_status gf_raw_model_go_json_read(const char *json,size_t length,gf_raw_model_
                                      gf_pipeline *pipeline,gf_raw_model *model,gf_label *target_name,
                                      size_t *field_count,gf_scale_method *scaler_method) {
     json_reader r; unsigned seen=0; size_t keylen; char key[32],kind[32]; gf_status status;
-    gf_pipeline parsed; gf_raw_model result; gf_label target; size_t fields; gf_scale_method method;
+    gf_pipeline parsed; gf_raw_model result; gf_label target; size_t fields=0; gf_scale_method method=GF_STANDARDIZE;
     if (!json || !s || !s->columns || !s->weights || !s->field_names || !s->field_name_bytes ||
         !s->target_bytes || !pipeline || !model || !target_name || !field_count || !scaler_method)
         return GF_INVALID_ARGUMENT;

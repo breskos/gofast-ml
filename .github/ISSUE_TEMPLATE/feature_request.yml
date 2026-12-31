@@ -1,0 +1,23 @@
+name: Feature request
+description: Propose a missing gopher-learn feature or C-specific extension
+title: "feature: "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Use case and expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: reference
+    attributes:
+      label: Reference and scope
+      description: Link the gopher-learn v0.21.1 feature or describe a C-only need.
+    validations:
+      required: true
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Edge-device constraints
+      description: Include memory, latency and portability requirements if known.

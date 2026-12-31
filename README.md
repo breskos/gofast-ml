@@ -10,6 +10,8 @@ available APIs, missing Go features and measured quality gates. The
 [roadmap](ROADMAP.md) maps them to reference versions.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development and PR checks and
 [SECURITY.md](SECURITY.md) for private vulnerability reporting.
+Changes are tracked in [CHANGELOG.md](CHANGELOG.md); community expectations
+are in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
 ## Available now
 

@@ -25,12 +25,18 @@ static gf_status layout(size_t features,size_t classes,int scaled,size_t label_b
         return GF_OVERFLOW;
     weights*=8; biases=classes*8; lengths=classes*8;
     if (scaled) scaler=features*16;
-    if (columns>SIZE_MAX-n) return GF_OVERFLOW; n+=columns;
-    if (weights>SIZE_MAX-n) return GF_OVERFLOW; n+=weights;
-    if (biases>SIZE_MAX-n) return GF_OVERFLOW; n+=biases;
-    if (scaler>SIZE_MAX-n) return GF_OVERFLOW; n+=scaler;
-    if (lengths>SIZE_MAX-n) return GF_OVERFLOW; n+=lengths;
-    if (label_bytes>SIZE_MAX-n) return GF_OVERFLOW; *total=n+label_bytes; return GF_OK;
+    if (columns>SIZE_MAX-n) return GF_OVERFLOW;
+    n+=columns;
+    if (weights>SIZE_MAX-n) return GF_OVERFLOW;
+    n+=weights;
+    if (biases>SIZE_MAX-n) return GF_OVERFLOW;
+    n+=biases;
+    if (scaler>SIZE_MAX-n) return GF_OVERFLOW;
+    n+=scaler;
+    if (lengths>SIZE_MAX-n) return GF_OVERFLOW;
+    n+=lengths;
+    if (label_bytes>SIZE_MAX-n) return GF_OVERFLOW;
+    *total=n+label_bytes; return GF_OK;
 }
 gf_status gf_raw_logistic_state_size(const gf_raw_model *m,size_t *bytes) {
     size_t i,j,n,c,label_bytes=0; gf_status status;
@@ -74,13 +80,18 @@ gf_status gf_raw_logistic_state_write(const gf_raw_model *m,void *output,size_t 
         put64(p+16,(uint64_t)column->impute_empty | ((uint64_t)column->impute_missing<<1));
         put_double(p+24,column->imputed_value); p+=32;
     }
-    for (i=0;i<n*c;++i) put_double(p+8*i,m->predictor.logistic.weights[i]); p+=8*n*c;
-    for (i=0;i<c;++i) put_double(p+8*i,m->predictor.logistic.biases[i]); p+=8*c;
+    for (i=0;i<n*c;++i) put_double(p+8*i,m->predictor.logistic.weights[i]);
+    p+=8*n*c;
+    for (i=0;i<c;++i) put_double(p+8*i,m->predictor.logistic.biases[i]);
+    p+=8*c;
     if (flags&1) {
-        for (i=0;i<n;++i) put_double(p+8*i,m->pipeline->offsets[i]); p+=8*n;
-        for (i=0;i<n;++i) put_double(p+8*i,m->pipeline->factors[i]); p+=8*n;
+        for (i=0;i<n;++i) put_double(p+8*i,m->pipeline->offsets[i]);
+        p+=8*n;
+        for (i=0;i<n;++i) put_double(p+8*i,m->pipeline->factors[i]);
+        p+=8*n;
     }
-    for (i=0;i<c;++i) put64(p+8*i,(uint64_t)m->labels[i].length); p+=8*c;
+    for (i=0;i<c;++i) put64(p+8*i,(uint64_t)m->labels[i].length);
+    p+=8*c;
     for (i=0;i<c;++i) {
         for (j=0;j<m->labels[i].length;++j) p[j]=(unsigned char)m->labels[i].data[j];
         p+=m->labels[i].length;

@@ -196,7 +196,8 @@ gf_status gf_pipeline_encode(const gf_pipeline *p,const gf_text_span *fields,siz
         if (!text) return GF_INVALID_ARGUMENT;
         switch (c->kind) {
         case GF_COLUMN_NUMBER:
-            status=parse_numeric(c,text,len,output+pos); if (status!=GF_OK) return status; break;
+            status=parse_numeric(c,text,len,output+pos); if (status!=GF_OK) return status;
+            break;
         case GF_COLUMN_PHONE:
         case GF_COLUMN_POSTAL: {
             const gf_dictionary *dict[3]={NULL,NULL,NULL}; gf_text_span part[3];
@@ -393,44 +394,56 @@ gf_status gf_pipeline_encode(const gf_pipeline *p,const gf_text_span *fields,siz
             else status=gf_datetime_parse(text,len,d->format,&value);
             if (status!=GF_OK) return status;
             status=gf_datetime_features(&value,d->origin,d->include_date,d->include_time,output+pos,c->width);
-            if (status!=GF_OK) return status; break;
+            if (status!=GF_OK) return status;
+            break;
         }
         case GF_COLUMN_BOOLEAN:
-            status=parse_boolean(c,text,len,output+pos); if (status!=GF_OK) return status; break;
+            status=parse_boolean(c,text,len,output+pos); if (status!=GF_OK) return status;
+            break;
         case GF_COLUMN_MISSING_INDICATOR: {
             int missing; status=gf_text_is_missing_utf8(text,len,&missing); if (status!=GF_OK) return status;
             output[pos]=missing?1:0; break;
         }
         case GF_COLUMN_HASH:
-            status=gf_hashing_encode_ascii(text,len,output+pos,c->width); if (status!=GF_OK) return status; break;
+            status=gf_hashing_encode_ascii(text,len,output+pos,c->width); if (status!=GF_OK) return status;
+            break;
         case GF_COLUMN_HASH_UTF8:
-            status=gf_hashing_encode_utf8(text,len,output+pos,c->width); if (status!=GF_OK) return status; break;
+            status=gf_hashing_encode_utf8(text,len,output+pos,c->width); if (status!=GF_OK) return status;
+            break;
         case GF_COLUMN_DICTIONARY:
             status=gf_dictionary_encode_ascii((const gf_dictionary *)c->encoder,text,len,output+pos,c->width,scratch,ns);
-            if (status!=GF_OK) return status; break;
+            if (status!=GF_OK) return status;
+            break;
         case GF_COLUMN_DICTIONARY_UTF8:
             status=gf_dictionary_encode_utf8((const gf_dictionary *)c->encoder,text,len,output+pos,c->width,scratch,ns);
-            if (status!=GF_OK) return status; break;
+            if (status!=GF_OK) return status;
+            break;
         case GF_COLUMN_TFIDF:
             status=gf_tfidf_encode_ascii((const gf_tfidf *)c->encoder,text,len,output+pos,c->width);
-            if (status!=GF_OK) return status; break;
+            if (status!=GF_OK) return status;
+            break;
         case GF_COLUMN_TFIDF_UTF8:
             status=gf_tfidf_encode_utf8((const gf_tfidf *)c->encoder,text,len,output+pos,c->width,scratch,ns);
-            if (status!=GF_OK) return status; break;
+            if (status!=GF_OK) return status;
+            break;
         case GF_COLUMN_NGRAMS:
             status=gf_ngrams_encode_ascii((const gf_ngrams *)c->encoder,text,len,output+pos,c->width,scratch,ns);
-            if (status!=GF_OK) return status; break;
+            if (status!=GF_OK) return status;
+            break;
         case GF_COLUMN_NGRAMS_UTF8:
             status=gf_ngrams_encode_utf8((const gf_ngrams *)c->encoder,text,len,output+pos,c->width,scratch,ns);
-            if (status!=GF_OK) return status; break;
+            if (status!=GF_OK) return status;
+            break;
         case GF_COLUMN_TAGS_UTF8:
             status=gf_tags_encode_utf8((const gf_tags *)c->encoder,text,len,output+pos,c->width,scratch,ns);
-            if (status!=GF_OK) return status; break;
+            if (status!=GF_OK) return status;
+            break;
         case GF_COLUMN_FLOAT_CATEGORY: {
             double value;
             status=parse_numeric(c,text,len,&value); if (status!=GF_OK) return status;
             status=gf_float_categories_encode((const gf_float_categories *)c->encoder,&value,1,output+pos,c->width);
-            if (status!=GF_OK) return status; break;
+            if (status!=GF_OK) return status;
+            break;
         }
         }
         pos+=c->width;

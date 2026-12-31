@@ -236,7 +236,8 @@ static gf_status train(gf_batch_network *bn,const double *inputs,size_t ni,size_
             double *normalized=scratch+offsets[n+i]; size_t count=rows*layer->inputs;
             status=gf_batchnorm_forward(norm->state,input,count,rows,1,normalized,count,&caches[i],
                                          scratch+offsets[2*n+i],ns-offsets[2*n+i]);
-            if (status!=GF_OK) return status; input=normalized;
+            if (status!=GF_OK) return status;
+            input=normalized;
         }
         for (row=0;row<rows;++row) for (j=0;j<layer->outputs;++j) {
             double value=layer->biases[j];

@@ -148,10 +148,13 @@ static gf_status parse_column(const gf_schema_column *c,const gf_text_span *text
     switch (c->kind) {
     case GF_SCHEMA_NUMBER: return gf_parse_float(text->data+start,end-start,out);
     case GF_SCHEMA_BOOLEAN:
-        status=gf_text_parse_boolean_utf8(text->data,text->length,&b); if (status==GF_OK) *out=b?1:0; return status;
+        status=gf_text_parse_boolean_utf8(text->data,text->length,&b);
+        if (status==GF_OK) *out=b?1:0;
+        return status;
     case GF_SCHEMA_DATETIME: {
         gf_datetime value; status=gf_datetime_parse(text->data,text->length,c->datetime.format,&value);
-        if (status==GF_OK) *out=value.unix_seconds; return status;
+        if (status==GF_OK) *out=value.unix_seconds;
+        return status;
     }
     case GF_SCHEMA_DURATION: return gf_duration_parse(text->data,text->length,out);
     case GF_SCHEMA_FORMATTED_NUMBER: return gf_parse_formatted_number(text->data,text->length,&c->number,out);
