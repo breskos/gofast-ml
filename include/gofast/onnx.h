@@ -4,6 +4,7 @@
 #include "gofast/nn.h"
 #include "gofast/batch_network.h"
 #include "gofast/gbdt.h"
+#include "gofast/auto_fit.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -52,6 +53,43 @@ gf_status gf_onnx_gbdt_write(const gf_gbdt *model, void *output, size_t capacity
 gf_status gf_onnx_gbdt_probabilities_size(const gf_gbdt *model, size_t *bytes);
 gf_status gf_onnx_gbdt_probabilities_write(const gf_gbdt *model, void *output,
                                              size_t capacity, size_t *bytes_written);
+/* Export an automatically chosen model on numbers, with fills left out and the
+ * scaling folded in, so that the graph takes the raw columns. Ensembles,
+ * categories, missing-value indicators, calibration and thresholds have no
+ * place in the graph; such models return GF_INVALID_FORMAT. memory holds the
+ * folded copy: model->bytes + 4096 bytes, aligned as for gf_auto_fit. */
+gf_status gf_onnx_auto_write(const gf_auto_model *model, void *memory, size_t bytes, void *output, size_t capacity, size_t *written);
+/* Read a tabular ONNX model: one float input [N, features], optional scaling
+ * (Sub, Add, Mul, Div, Scaler, BatchNormalization), one learner, and optional
+ * scaling of the result. Learners are dense layers (Gemm or MatMul with Add,
+ * LayerNormalization, Relu, Tanh, Sigmoid, Softmax), LinearRegressor,
+ * LinearClassifier, TreeEnsembleRegressor and TreeEnsembleClassifier. Label
+ * outputs are left out. Anything else is refused with GF_INVALID_FORMAT and a
+ * reason, never read differently. See docs/onnx-import.md.
+ *
+ * Scaling is folded into the learner, so the model takes raw features. Tree
+ * thresholds keep the comparisons that the float32 input of a runtime makes. */
+typedef enum { GF_ONNX_NETWORK, GF_ONNX_TREES } gf_onnx_kind;
+typedef struct {
+    gf_onnx_kind kind;
+    size_t inputs, outputs;           /* outputs is the number of classes, or of values */
+    size_t classes;                   /* 0 for values */
+    gf_dense_network network; gf_gbdt trees;
+    const gf_label *labels;           /* class names from the file, or NULL */
+    size_t scratch_doubles, bytes;
+} gf_onnx_model;
+typedef struct {
+    const char *reason;               /* static text, NULL after success */
+    gf_label operation;               /* operator it is about, borrows the file */
+} gf_onnx_report;
+/* memory is aligned for double and size_t; the model keeps its first
+ * model->bytes and does not borrow the file. A block of 40 times the file is
+ * enough for the common models; GF_BUFFER_TOO_SMALL asks for more. report may
+ * be NULL. */
+gf_status gf_onnx_read(const void *file, size_t length, void *memory, size_t bytes, gf_onnx_model *model, gf_onnx_report *report);
+/* Values, or class probabilities; output has model->outputs entries. */
+gf_status gf_onnx_predict(const gf_onnx_model *model, const double *input, size_t input_count,
+                          double *output, size_t output_count, double *scratch, size_t scratch_count);
 #ifdef __cplusplus
 }
 #endif
