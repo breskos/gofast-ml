@@ -16,16 +16,32 @@ void gf_random_seed(gf_random *random, uint64_t seed1, uint64_t seed2) {
 void gf_random_init(gf_random *random, uint64_t seed) {
     gf_random_seed(random, seed, seed ^ UINT64_C(0x9e3779b97f4a7c15));
 }
+/* a = a*b + c with 128-bit values. */
+static void combine(gf_random *a, const gf_random *b, const gf_random *c) {
+    uint64_t lo, hi = multiply(a->lo, b->lo, &lo);
+    hi += a->hi*b->lo + a->lo*b->hi;
+    a->lo = lo + c->lo; a->hi = hi + c->hi + (a->lo < lo);
+}
+static const gf_random multiplier = {UINT64_C(2549297995355413924), UINT64_C(4865540595714422341)};
+static const gf_random increment = {UINT64_C(6364136223846793005), UINT64_C(1442695040888963407)};
+
 uint64_t gf_random_next(gf_random *random) {
-    const uint64_t mul_hi = UINT64_C(2549297995355413924), mul_lo = UINT64_C(4865540595714422341);
-    const uint64_t inc_hi = UINT64_C(6364136223846793005), inc_lo = UINT64_C(1442695040888963407);
-    uint64_t lo, hi = multiply(random->lo, mul_lo, &lo);
-    hi += random->hi*mul_lo + random->lo*mul_hi;
-    lo += inc_lo; hi += inc_hi + (lo < inc_lo);
-    random->lo = lo; random->hi = hi;
+    uint64_t hi;
+    combine(random, &multiplier, &increment);
+    hi = random->hi;
     hi ^= hi >> 32; hi *= UINT64_C(0xda942042e4dd58b5);
-    hi ^= hi >> 48; hi *= lo | 1;
+    hi ^= hi >> 48; hi *= random->lo | 1;
     return hi;
+}
+void gf_random_advance(gf_random *random, uint64_t count) {
+    /* Repeated squaring of the map x -> x*multiplier + increment. */
+    const gf_random zero = {0, 0}; gf_random mul = multiplier, inc = increment;
+    for (; count; count >>= 1) {
+        gf_random next = inc;
+        if (count & 1) combine(random, &mul, &inc);
+        combine(&next, &mul, &inc); inc = next;
+        next = mul; combine(&next, &mul, &zero); mul = next;
+    }
 }
 uint64_t gf_random_below(gf_random *random, uint64_t bound) {
     uint64_t hi, lo;

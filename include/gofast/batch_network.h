@@ -14,7 +14,7 @@ typedef struct {
     gf_dense_network *network;
     const gf_batch_layer *layers;
     size_t count;
-    uint64_t random_state; /* seeded by caller, updated after successful training */
+    gf_random random; /* seeded by caller, updated after successful training */
 } gf_batch_network;
 /* Inference uses running statistics and does not change model state. Scratch
  * needs the number of doubles returned by the workspace query. All buffers
@@ -33,7 +33,8 @@ gf_status gf_batch_network_fold(const gf_batch_network *network, gf_dense_networ
                                  double *parameters, size_t parameter_capacity);
 /* A bounded training path with true batch-coupled gradients and optional
  * batch renormalization and inverted hidden-layer dropout. Layer normalization
- * is not supported in this path. The C random stream differs from Go's.
+ * is not supported in this path. Dropout draws from random
+ * layer by layer, as gopher-learn does.
  * Output-layer normalization is allowed only on its inputs. All arrays and
  * objects are caller-owned, non-overlapping and remain alive for the call.
  * The callback must not mutate network, normalization state or scratch.

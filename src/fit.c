@@ -3,12 +3,6 @@
 #include <math.h>
 #include <string.h>
 
-static uint64_t rand64(uint64_t *state) {
-    uint64_t z=(*state+=UINT64_C(0x9e3779b97f4a7c15));
-    z=(z^(z>>30))*UINT64_C(0xbf58476d1ce4e5b9);
-    z=(z^(z>>27))*UINT64_C(0x94d049bb133111eb);
-    return z^(z>>31);
-}
 gf_status gf_dense_fit_workspace(const gf_dense_network *net, size_t rows,
                                  size_t batch, size_t *count) {
     size_t pred,train,params,d,o,each; gf_status status;
@@ -44,7 +38,7 @@ static gf_status fit(gf_dense_network *net, const double *x, const double *y, si
                      const double *val_weights, double *batch_weights, size_t weight_capacity, gf_fit_report *report,
                      double *scratch, size_t ns, size_t *indices, size_t ni) {
     size_t needed,pred,train,params,d,o,batch,i,j,epoch,since=0; double *best,*bx,*by;
-    double best_loss=INFINITY,weight_sum=0; uint64_t rng; gf_status status; gf_fit_report r;
+    double best_loss=INFINITY,weight_sum=0; gf_random rng; gf_status status; gf_fit_report r;
     if (!x || !y || !cfg || !opt || !report || !scratch || !indices || !rows || !cfg->epochs || !cfg->batch_size ||
         !isfinite(cfg->learning_rate) || cfg->learning_rate<=0 || !isfinite(cfg->min_delta) || cfg->min_delta<0 ||
         !isfinite(cfg->dropout) || cfg->dropout<0 || cfg->dropout>=1 ||
@@ -76,15 +70,14 @@ static gf_status fit(gf_dense_network *net, const double *x, const double *y, si
         }
         if (!isfinite(sum)) return GF_OVERFLOW;
     }
-    best=scratch+train+pred; bx=best+params; by=bx+batch*d; rng=cfg->seed;
+    best=scratch+train+pred; bx=best+params; by=bx+batch*d; gf_random_init(&rng,cfg->seed);
     memset(&r,0,sizeof r); r.best_loss=INFINITY; r.stop=GF_FIT_EPOCHS; r.has_validation=vr>0;
     for (epoch=0;epoch<cfg->epochs;++epoch) {
         double lr=cfg->learning_rate, total=0,monitored;
         if (cfg->schedule==GF_RATE_STEP) lr*=pow(cfg->step_factor,(double)(epoch/cfg->step_every));
         else if (cfg->schedule==GF_RATE_COSINE) lr*=.5*(1+cos(3.14159265358979323846*(double)epoch/(double)cfg->epochs));
         if (!isfinite(lr) || lr<=0) return GF_OVERFLOW;
-        for (i=0;i<rows;++i) indices[i]=i;
-        for (i=rows;i>1;--i) { size_t k=(size_t)(rand64(&rng)%i),tmp=indices[i-1]; indices[i-1]=indices[k]; indices[k]=tmp; }
+        gf_random_permutation(&rng,indices,rows);
         for (i=0;i<rows;) {
             size_t take=rows-i<batch ? rows-i : batch; double loss;
             if (hooks && hooks->cancelled && hooks->cancelled(hooks->user)) { *report=r; return GF_CANCELLED; }

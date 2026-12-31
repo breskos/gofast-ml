@@ -2,6 +2,7 @@
 #ifndef GOFAST_NN_H
 #define GOFAST_NN_H
 #include "gofast/gofast.h"
+#include "gofast/random.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -41,8 +42,8 @@ gf_status gf_optimizer_init(gf_optimizer *optimizer, gf_optimizer_kind kind,
 gf_status gf_dense_requirements(const gf_dense_network *net, size_t *predict_doubles,
                                 size_t *train_doubles);
 /* Initialize existing caller-owned parameters, resetting biases to zero.
- * AUTO selects He uniform for ReLU and Glorot uniform otherwise. Seeded
- * results are reproducible in gofast-ml but do not match Go's random stream. */
+ * AUTO selects He uniform for ReLU and Glorot uniform otherwise. The weights
+ * come from the stream of gf_random_init and equal those of gopher-learn. */
 gf_status gf_dense_initialize(gf_dense_network *net, gf_initializer initializer, uint64_t seed);
 /* Polyak average destination parameters with source: destination becomes
  * (1-tau)*destination + tau*source. Shapes and normalization must match;
@@ -155,16 +156,17 @@ gf_status gf_dense_train_weighted(gf_dense_network *net, const double *inputs, s
                                   double *scratch, size_t scratch_count);
 /* Inverted dropout on all hidden layers, with an explicit caller-owned random
  * state. drop must be in [0,1); scratch needs train_doubles+predict_doubles.
+ * Masks are drawn layer by layer for the whole batch, as in gopher-learn.
  * Random state and model are unchanged if the update fails. This operation
  * does not take sample weights. */
 gf_status gf_dense_train_dropout(gf_dense_network *net, const double *inputs, size_t input_values,
                                  const double *targets, size_t target_values, size_t batch,
-                                 double learning_rate, double drop, uint64_t *random_state,
+                                 double learning_rate, double drop, gf_random *random,
                                  gf_optimizer *optimizer, double *loss, double *scratch, size_t scratch_count);
 gf_status gf_dense_train_weighted_dropout(gf_dense_network *net, const double *inputs, size_t input_values,
                                           const double *targets, size_t target_values, const double *weights,
                                           size_t weight_count, size_t batch, double learning_rate,
-                                          double drop, uint64_t *random_state, gf_optimizer *optimizer,
+                                          double drop, gf_random *random, gf_optimizer *optimizer,
                                           double *loss, double *scratch, size_t scratch_count);
 
 typedef enum { GF_RATE_CONSTANT, GF_RATE_STEP, GF_RATE_COSINE } gf_rate_schedule;
@@ -189,8 +191,9 @@ typedef struct {
     int (*cancelled)(void *user);
     void *user;
 } gf_fit_hooks;
-/* Fixed-size scratch for fit, including space for dropout masks: indices must have rows entries. The result is
- * reproducible for a seed within gofast-ml, not Go's random permutation. */
+/* Fixed-size scratch for fit, including space for dropout masks: indices must have rows entries. The seed starts
+ * the stream of gf_random_init, which orders the rows of every epoch and then
+ * draws its dropout masks, as in gopher-learn. */
 gf_status gf_dense_fit_workspace(const gf_dense_network *net, size_t rows,
                                  size_t batch_size, size_t *scratch_doubles);
 /* Row-major data. Validation pointers may be NULL only if validation_rows=0;

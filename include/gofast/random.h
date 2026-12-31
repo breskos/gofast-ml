@@ -14,6 +14,9 @@ void gf_random_seed(gf_random *random, uint64_t seed1, uint64_t seed2);
 /* The stream most algorithms derive from a single seed. */
 void gf_random_init(gf_random *random, uint64_t seed);
 uint64_t gf_random_next(gf_random *random);
+/* Skip count values, as if gf_random_next had been called count times, in
+ * O(log count). */
+void gf_random_advance(gf_random *random, uint64_t count);
 /* Uniform in [0, bound) without bias; bound 0 returns 0. */
 uint64_t gf_random_below(gf_random *random, uint64_t bound);
 /* Uniform in [0, 1) with 53 random bits. */

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "gofast/nn.h"
+#include "gofast/random.h"
 #include <float.h>
 #include <math.h>
 #include <string.h>
@@ -44,20 +45,11 @@ gf_status gf_dense_requirements(const gf_dense_network *n, size_t *pred, size_t 
     *pred=a; *train=2*a+p; return GF_OK;
 }
 
-/* SplitMix64, used for reproducible initialization, not cryptography. */
-static uint64_t random_u64(uint64_t *state) {
-    uint64_t z=(*state+=UINT64_C(0x9e3779b97f4a7c15));
-    z=(z^(z>>30))*UINT64_C(0xbf58476d1ce4e5b9);
-    z=(z^(z>>27))*UINT64_C(0x94d049bb133111eb);
-    return z^(z>>31);
-}
-static double random_unit(uint64_t *state) {
-    return (double)(random_u64(state)>>11)*0x1p-53;
-}
 gf_status gf_dense_initialize(gf_dense_network *n, gf_initializer init, uint64_t seed) {
-    size_t i,j,p,t; gf_status status;
+    size_t i,j,p,t; gf_random random; gf_status status;
     if (init<GF_INIT_AUTO || init>GF_HE_NORMAL) return GF_INVALID_ARGUMENT;
     status=gf_dense_requirements(n,&p,&t); if (status!=GF_OK) return status;
+    gf_random_init(&random,seed);
     for (i=0;i<n->count;++i) {
         gf_dense_layer *l=n->layers+i; gf_initializer choice=init; double variance,scale;
         if (choice==GF_INIT_AUTO) choice=l->activation==GF_RELU ? GF_HE_UNIFORM : GF_GLOROT_UNIFORM;
@@ -66,11 +58,8 @@ gf_status gf_dense_initialize(gf_dense_network *n, gf_initializer init, uint64_t
         scale=sqrt((choice==GF_HE_UNIFORM || choice==GF_GLOROT_UNIFORM) ? 3*variance : variance);
         for (j=0;j<l->inputs*l->outputs;++j) {
             if (choice==GF_HE_UNIFORM || choice==GF_GLOROT_UNIFORM)
-                l->weights[j]=(2*random_unit(&seed)-1)*scale;
-            else {
-                double u=1-random_unit(&seed), v=random_unit(&seed);
-                l->weights[j]=sqrt(-2*log(u))*cos(6.2831853071795864769*v)*scale;
-            }
+                l->weights[j]=(2*gf_random_uniform(&random)-1)*scale;
+            else l->weights[j]=gf_random_normal(&random)*scale;
         }
         memset(l->biases,0,l->outputs*sizeof(*l->biases));
         if (l->gain) for (j=0;j<l->outputs;++j) { l->gain[j]=1; l->shift[j]=0; }
@@ -140,8 +129,11 @@ gf_status gf_dense_export32(const gf_dense_network *n, const gf_label *labels,
     *written=offset; return GF_OK;
 }
 
+/* Dropout draws layer by layer for the whole batch, but samples are computed
+ * one at a time: each layer of a sample starts at its place in the stream. */
+typedef struct { double *masks; double drop; const gf_random *stream; size_t batch, sample; } dropout_state;
 static gf_status forward(const gf_dense_network *n, const double *input, double *acts,
-                         double *masks, double drop, uint64_t *random_state) {
+                         const dropout_state *dropout) {
     size_t i,j,k,offset=0; const double *in=input;
     for (i=0;i<n->count;++i) {
         const gf_dense_layer *l=n->layers+i; double *out=acts+offset;
@@ -173,11 +165,12 @@ static gf_status forward(const gf_dense_network *n, const double *input, double 
             else if (l->activation==GF_TANH) out[j]=tanh(out[j]);
             else if (l->activation==GF_RELU && out[j]<0) out[j]=0;
         }
-        if (masks && i+1<n->count) {
-            double keep=1/(1-drop);
+        if (dropout && i+1<n->count) {
+            double keep=1/(1-dropout->drop); gf_random random=*dropout->stream;
+            gf_random_advance(&random,(uint64_t)offset*dropout->batch+(uint64_t)l->outputs*dropout->sample);
             for (j=0;j<l->outputs;++j) {
-                double mask=random_unit(random_state)>=drop ? keep : 0;
-                masks[offset+j]=mask; out[j]*=mask;
+                double mask=gf_random_uniform(&random)>=dropout->drop ? keep : 0;
+                dropout->masks[offset+j]=mask; out[j]*=mask;
                 if (!isfinite(out[j])) return GF_OVERFLOW;
             }
         }
@@ -198,7 +191,7 @@ gf_status gf_dense_predict(const gf_dense_network *n, const double *in, size_t n
     status=gf_dense_requirements(n,&a,&p); if (status!=GF_OK) return status;
     if (ni!=n->layers[0].inputs || no!=n->layers[n->count-1].outputs) return GF_DIMENSION_MISMATCH;
     if (ns<a) return GF_BUFFER_TOO_SMALL;
-    status=forward(n,in,scratch,NULL,0,NULL); if (status!=GF_OK) return status;
+    status=forward(n,in,scratch,NULL); if (status!=GF_OK) return status;
     memcpy(out,scratch+a-no,no*sizeof(*out)); return GF_OK;
 }
 gf_status gf_dense_loss(const gf_dense_network *n, const double *x, size_t nx,
@@ -212,7 +205,7 @@ gf_status gf_dense_loss(const gf_dense_network *n, const double *x, size_t nx,
     if (nx!=batch*d || nt!=batch*o) return GF_DIMENSION_MISMATCH;
     if (ns<a) return GF_BUFFER_TOO_SMALL;
     for (i=0;i<batch;++i) {
-        status=forward(n,x+i*d,scratch,NULL,0,NULL); if (status!=GF_OK) return status;
+        status=forward(n,x+i*d,scratch,NULL); if (status!=GF_OK) return status;
         for (j=0;j<o;++j) {
             double y=scratch[a-o+j], t=target[i*o+j], diff=y-t;
             if (!isfinite(t)) return GF_INVALID_ARGUMENT;
@@ -244,7 +237,7 @@ gf_status gf_dense_loss_weighted(const gf_dense_network *n, const double *x, siz
     if (sum==0) return gf_dense_loss(n,x,nx,target,nt,batch,loss,scratch,ns);
     for (i=0;i<batch;++i) {
         double one=0;
-        status=forward(n,x+i*d,scratch,NULL,0,NULL); if (status!=GF_OK) return status;
+        status=forward(n,x+i*d,scratch,NULL); if (status!=GF_OK) return status;
         for (j=0;j<o;++j) {
             double y=scratch[p-o+j],v=target[i*o+j],diff=y-v;
             if (!isfinite(v)) return GF_INVALID_ARGUMENT;
@@ -284,16 +277,16 @@ static gf_status update(double *parameter, double gradient, double rate, double 
 
 static gf_status train(gf_dense_network *n, const double *x, size_t nx,
                        const double *target, size_t nt, size_t batch, double rate,
-                       const double *sample_weights, gf_optimizer *optimizer, double dropout, uint64_t *rng,
+                       const double *sample_weights, gf_optimizer *optimizer, double dropout, gf_random *rng,
                        double *loss, double *scratch, size_t ns) {
     size_t a,p,d,o,s,i,j,k,off,po; double total=0,*delta,*grad,*masks=NULL,scale,norm=0; gf_status status;
-    uint64_t random_state=0;
+    dropout_state drop;
     if (!x || !target || !loss || !scratch || !batch || !isfinite(rate) || rate<=0) return GF_INVALID_ARGUMENT;
     status=gf_dense_requirements(n,&a,&p); if (status!=GF_OK) return status;
     if (dropout>0) {
         if (!rng || p>SIZE_MAX-a || p+a>SIZE_MAX/sizeof(double)) return GF_OVERFLOW;
         if (ns<p+a) return GF_BUFFER_TOO_SMALL;
-        masks=scratch+p; random_state=*rng;
+        masks=scratch+p; drop.masks=masks; drop.drop=dropout; drop.stream=rng; drop.batch=batch;
     }
     if (optimizer) {
         if (optimizer->parameters!=p-2*a || optimizer->kind<GF_OPT_SGD || optimizer->kind>GF_OPT_ADAM ||
@@ -313,7 +306,8 @@ static gf_status train(gf_dense_network *n, const double *x, size_t nx,
     for (s=0;s<batch;++s) {
         const double *out; const gf_dense_layer *last=n->layers+n->count-1;
         double sample_loss=0, weight=sample_weights ? sample_weights[s] : 1;
-        status=forward(n,x+s*d,scratch,masks,dropout,&random_state); if (status!=GF_OK) return status;
+        drop.sample=s;
+        status=forward(n,x+s*d,scratch,masks ? &drop : NULL); if (status!=GF_OK) return status;
         out=scratch+a-o;
         for (j=0;j<o;++j) {
             double y=out[j], t=target[s*o+j], diff=y-t;
@@ -399,7 +393,7 @@ static gf_status train(gf_dense_network *n, const double *x, size_t nx,
         }
     }
     if (optimizer) ++optimizer->step;
-    if (masks) *rng=random_state;
+    if (masks) gf_random_advance(rng,(uint64_t)(a-o)*batch);
     *loss=total; return GF_OK;
 }
 
@@ -424,7 +418,7 @@ gf_status gf_dense_train_weighted(gf_dense_network *n, const double *x, size_t n
 }
 gf_status gf_dense_train_dropout(gf_dense_network *n, const double *x, size_t nx,
                                  const double *target, size_t nt, size_t batch, double rate,
-                                 double dropout, uint64_t *rng, gf_optimizer *optimizer,
+                                 double dropout, gf_random *rng, gf_optimizer *optimizer,
                                  double *loss, double *scratch, size_t ns) {
     if (!rng || !optimizer || !isfinite(dropout) || dropout<0 || dropout>=1) return GF_INVALID_ARGUMENT;
     return train(n,x,nx,target,nt,batch,rate,NULL,optimizer,dropout,rng,loss,scratch,ns);
@@ -432,7 +426,7 @@ gf_status gf_dense_train_dropout(gf_dense_network *n, const double *x, size_t nx
 gf_status gf_dense_train_weighted_dropout(gf_dense_network *n, const double *x, size_t nx,
                                           const double *target, size_t nt, const double *weights,
                                           size_t nw, size_t batch, double rate, double dropout,
-                                          uint64_t *rng, gf_optimizer *optimizer, double *loss,
+                                          gf_random *rng, gf_optimizer *optimizer, double *loss,
                                           double *scratch, size_t ns) {
     if (!weights || !rng || !optimizer || !isfinite(dropout) || dropout<0 || dropout>=1) return GF_INVALID_ARGUMENT;
     if (nw!=batch) return GF_DIMENSION_MISMATCH;
@@ -450,7 +444,7 @@ static gf_status dense_vjp(const gf_dense_network *net,const double *input,size_
         return GF_DIMENSION_MISMATCH;
     if (ns<2*activations) return GF_BUFFER_TOO_SMALL;
     for (i=0;i<nu;++i) if (!isfinite(upstream[i])) return GF_INVALID_ARGUMENT;
-    status=forward(net,input,scratch,NULL,0,NULL); if (status!=GF_OK) return status;
+    status=forward(net,input,scratch,NULL); if (status!=GF_OK) return status;
     delta=scratch+activations; outputs=nu; offset=activations-outputs;
     if (upstream_logits) {
         for (i=0;i<outputs;++i) delta[offset+i]=upstream[i];
@@ -623,7 +617,7 @@ gf_status gf_dense_train_custom(gf_dense_network *net,const double *inputs,size_
     memset(sum,0,p*sizeof(*sum));
     for (s=0;s<batch;++s) {
         double sample_loss=0;
-        status=forward(net,inputs+s*d,scratch,NULL,0,NULL); if (status!=GF_OK) return status;
+        status=forward(net,inputs+s*d,scratch,NULL); if (status!=GF_OK) return status;
         memset(logits,0,o*sizeof(*logits));
         status=callback(s,scratch+a-o,o,logits,user,&sample_loss); if (status!=GF_OK) return status;
         if (!isfinite(sample_loss)) return GF_OVERFLOW;
@@ -663,7 +657,7 @@ gf_status gf_dense_train_custom_batch(gf_dense_network *net,const double *inputs
     temporary=scratch+2*a; sum=temporary+p; outputs=sum+p; logits=outputs+batch*o;
     memset(sum,0,p*sizeof(*sum)); memset(logits,0,batch*o*sizeof(*logits));
     for (i=0;i<batch;++i) {
-        status=forward(net,inputs+i*d,scratch,NULL,0,NULL); if (status!=GF_OK) return status;
+        status=forward(net,inputs+i*d,scratch,NULL); if (status!=GF_OK) return status;
         memcpy(outputs+i*o,scratch+a-o,o*sizeof(*outputs));
     }
     status=callback(outputs,batch,o,logits,user,&total); if (status!=GF_OK) return status;
