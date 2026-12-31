@@ -1,4 +1,4 @@
-# Event state checkpoint, version 1
+# Event state checkpoint, version 2
 
 The event-state API stores a bounded online service's pending predictions,
 replay samples, holdout samples, first-feedback count and regression outlier
@@ -17,17 +17,18 @@ checkpoint contains no checksum and does not authenticate its contents.
 
 All integers are unsigned 64-bit little-endian, and floating-point values are
 IEEE 754 binary64 encoded as little-endian bit patterns. The API requires a
-64-bit binary64 C `double`. The 120-byte header contains:
+64-bit binary64 C `double`. The 136-byte header contains:
 
 | Offset | Value |
 | --- | --- |
-| 0 | Eight-byte magic: `GFES`, version byte `1`, three zero bytes |
+| 0 | Eight-byte magic: `GFES`, version byte `2`, three zero bytes |
 | 8, 16, 24 | Input, prediction and target dimensions |
 | 32, 40, 48 | Pending, replay and holdout record counts |
 | 56, 64 | Pending sequence counter and TTL |
-| 72, 80 | Replay and holdout random-generator states |
-| 88, 96 | First-feedback count and value-statistics count |
-| 104, 112 | Value-statistics mean and deviation |
+| 72, 80 | Replay random stream, both words |
+| 88, 96 | Holdout random stream, both words |
+| 104, 112 | First-feedback count and value-statistics count |
+| 120, 128 | Value-statistics mean and deviation |
 
 Pending records contain an ID, sequence, remaining lifetime, input vector and
 prediction vector. Replay records, followed by holdout records, contain an ID,

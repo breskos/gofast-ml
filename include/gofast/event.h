@@ -42,7 +42,7 @@ typedef struct { uint64_t id; } gf_replay_slot;
 typedef struct {
     gf_replay_slot *slots; double *data;
     size_t capacity, inputs, outputs, length, next;
-    uint64_t random_state;
+    gf_random random;
 } gf_event_replay;
 /* data has capacity*(inputs+outputs) doubles. Slots contain input followed by
  * target. Corrections update the target in place and preserve FIFO order. */
@@ -54,7 +54,7 @@ gf_status gf_event_replay_put(gf_event_replay *replay, uint64_t id,
                                int *corrected, int *evicted, uint64_t *evicted_id);
 gf_status gf_event_replay_get(const gf_event_replay *replay, uint64_t id,
                                const double **input, const double **target);
-/* Draw with replacement, reproducibly within C. outputs have batch*inputs
+/* Draw with replacement from the stream of the seed. outputs have batch*inputs
  * and batch*outputs values; RNG state changes only after success. */
 gf_status gf_event_replay_sample(gf_event_replay *replay, size_t batch,
                                   double *inputs, size_t input_capacity, double *targets, size_t target_capacity);

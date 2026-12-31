@@ -253,7 +253,7 @@ gf_status gf_event_replay_init(gf_event_replay *r,size_t cap,size_t inputs,size_
     if (cap>SIZE_MAX/sizeof(*slots)) return GF_OVERFLOW;
     if (slots_cap<cap || data_cap<total) return GF_BUFFER_TOO_SMALL;
     memset(&result,0,sizeof result); result.slots=slots; result.data=data; result.capacity=cap;
-    result.inputs=inputs; result.outputs=outputs; result.random_state=seed; *r=result; return GF_OK;
+    result.inputs=inputs; result.outputs=outputs; gf_random_init(&result.random,seed); *r=result; return GF_OK;
 }
 gf_status gf_event_replay_put(gf_event_replay *r,uint64_t id,const double *input,size_t ni,const double *target,size_t nt,
                                int *corrected,int *evicted,uint64_t *evicted_id) {
@@ -280,26 +280,21 @@ gf_status gf_event_replay_get(const gf_event_replay *r,uint64_t id,const double 
     for (i=0;i<r->length;++i) if (r->slots[i].id==id) { *input=r->data+i*stride; *target=*input+r->inputs; return GF_OK; }
     return GF_END;
 }
-static uint64_t random64(uint64_t *state) {
-    uint64_t z=(*state+=UINT64_C(0x9e3779b97f4a7c15));
-    z=(z^(z>>30))*UINT64_C(0xbf58476d1ce4e5b9); z=(z^(z>>27))*UINT64_C(0x94d049bb133111eb); return z^(z>>31);
-}
 gf_status gf_event_replay_sample(gf_event_replay *r,size_t batch,double *inputs,size_t ni,double *targets,size_t nt) {
-    size_t i,stride; uint64_t state,bound,threshold; gf_status status=replay_valid(r);
+    size_t i,stride; gf_status status=replay_valid(r);
     if (status!=GF_OK) return status;
     if (!batch || !inputs || !targets) return GF_INVALID_ARGUMENT;
     if (batch>SIZE_MAX/r->inputs || batch>SIZE_MAX/r->outputs || batch*r->inputs>SIZE_MAX/sizeof(double) ||
         batch*r->outputs>SIZE_MAX/sizeof(double)) return GF_OVERFLOW;
     if (ni<batch*r->inputs || nt<batch*r->outputs) return GF_BUFFER_TOO_SMALL;
     if (!r->length) return GF_END;
-    state=r->random_state; bound=(uint64_t)r->length; threshold=(uint64_t)(0-bound)%bound; stride=r->inputs+r->outputs;
+    stride=r->inputs+r->outputs;
     for (i=0;i<batch;++i) {
-        uint64_t x; size_t slot;
-        do { x=random64(&state); } while (x<threshold);
-        slot=(size_t)(x%bound); memcpy(inputs+i*r->inputs,r->data+slot*stride,r->inputs*sizeof(double));
+        size_t slot=(size_t)gf_random_below(&r->random,r->length);
+        memcpy(inputs+i*r->inputs,r->data+slot*stride,r->inputs*sizeof(double));
         memcpy(targets+i*r->outputs,r->data+slot*stride+r->inputs,r->outputs*sizeof(double));
     }
-    r->random_state=state; return GF_OK;
+    return GF_OK;
 }
 static void replay_reverse(gf_event_replay *r,size_t begin,size_t end) {
     size_t stride=r->inputs+r->outputs,j;
