@@ -1,0 +1,35 @@
+name: C
+on:
+  push:
+    branches: [main]
+  pull_request:
+concurrency:
+  group: c-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        cc: [gcc, clang]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: make test CC=${{ matrix.cc }}
+      - run: make HOSTED=0 CC=${{ matrix.cc }}
+      - run: make sanitize CC=${{ matrix.cc }}
+  cmake:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build/cmake-hosted -DBUILD_TESTING=ON
+      - run: cmake --build build/cmake-hosted --parallel
+      - run: ctest --test-dir build/cmake-hosted --output-on-failure
+      - run: cmake -S . -B build/cmake-embedded -DGOFAST_HOSTED=OFF -DBUILD_TESTING=OFF
+      - run: cmake --build build/cmake-embedded --parallel
+  coverage:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: make coverage LLVM_COV="$(xcrun --find llvm-cov)" LLVM_PROFDATA="$(xcrun --find llvm-profdata)"
