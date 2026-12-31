@@ -14,7 +14,7 @@ COVERAGE_MIN ?= 99
 
 # Sources that need strtod/snprintf-style hosted library functions.
 HOSTED_SOURCES = src/parse.c src/persist.c src/persist_online.c src/pipeline.c src/schema.c \
-	src/model.c src/model_logistic_state.c
+	src/model.c src/model_logistic_state.c src/records.c src/records_file.c
 ifeq ($(HOSTED),0)
 BUILD ?= build/embedded
 SOURCES = $(filter-out $(HOSTED_SOURCES),$(sort $(wildcard src/*.c)))
