@@ -119,8 +119,27 @@ static void batch_runs(const fixture *f) {
         }
     }
 }
+typedef struct { const double *want; size_t epoch; } losses;
+static int batch_epoch(const gf_fit_report *r, void *user) { losses *l = (losses *)user; CHECK_NEAR(r->last_train_loss,l->want[2*l->epoch],1e-8); CHECK_NEAR(r->last_validation_loss,l->want[2*l->epoch+1],1e-8); ++l->epoch; return 1; }
+static void batch_fits(const fixture *f) {
+    static const gf_regression_loss_config huber = {GF_LOSS_HUBER,.5,0,NULL,0}; double *x = fixture_get(f,"x",150), *w = fixture_get(f,"weights",50); int c;
+    for (c = 0; c < 2; ++c) {
+        const char *name = c ? "batch_fit_huber" : "batch_fit"; size_t k = c ? 2 : 3, j, np; double *t = fixture_get(f,c ? "y_regression" : "y_classes",50*k), *want, *stats;
+        gf_batchnorm_config bn[2] = {{.8,0,0,0,0},{.9,0,2,1,5}}; gf_fit_config cfg[2] = {{30,13,3,0,.05,0,0,GF_RATE_CONSTANT,12,0},{6,8,0,0,.03,0,0,GF_RATE_COSINE,12,0}};
+        network n; gf_batchnorm norms[3]; gf_batch_layer layers[3]; gf_batch_network net; gf_optimizer opt; double gains[3][5], shifts[3][5], means[3][5], vars[3][5], first[128], second[128]; size_t offsets[16]; gf_batchnorm_cache caches[3]; gf_batch_fit_sizes sizes; gf_batch_fit_workspace ws; gf_fit_report report; losses state; gf_fit_hooks hooks;
+        build(&n,k,GF_TANH,c ? GF_LINEAR : GF_SOFTMAX,0); CHECK_OK(gf_dense_initialize(&n.net,GF_INIT_AUTO,8));
+        for (j = 0; j < 3; ++j) { CHECK_OK(gf_batchnorm_init(norms+j,c ? n.layers[j].inputs : n.layers[j].outputs,&bn[c],gains[j],shifts[j],means[j],vars[j])); layers[j].state = c || j < 2 ? norms+j : NULL; layers[j].normalize_inputs = c; layers[j].dropout = !c && j < 2 ? .2 : 0; }
+        net.network = &n.net; net.layers = layers; net.count = 3; CHECK_OK(gf_batch_network_parameter_count(&net,&np)); CHECK_OK(gf_optimizer_init(&opt,GF_OPT_ADAM,np,first,second));
+        CHECK_OK(gf_batch_network_fit_sizes(&net,ROWS,cfg[c].batch_size,k,&sizes)); CHECK(sizes.doubles <= WORK && sizes.offsets <= 16 && sizes.caches <= 3);
+        ws.doubles = work; ws.double_count = WORK; ws.indices = order; ws.index_count = 64; ws.offsets = offsets; ws.offset_count = 16; ws.caches = caches; ws.cache_count = 3;
+        state.want = fixture_get(f,join(name,"loss"),SIZE_MAX); state.epoch = 0; hooks.on_epoch = batch_epoch; hooks.cancelled = NULL; hooks.user = &state;
+        CHECK_OK(gf_batch_network_fit(&net,c ? &huber : NULL,x,t,c ? NULL : w,ROWS,k,x+3*ROWS,t+k*ROWS,c ? NULL : w+ROWS,10,&cfg[c],&opt,&hooks,&report,&ws));
+        CHECK(2*report.epochs_completed == fixture_count(f,join(name,"loss"))); want = fixture_get(f,join(name,"params"),np); stats = fixture_get(f,join(name,"statistics"),SIZE_MAX);
+        for (j = 0; j < 3; ++j) { size_t d = norms[j].dimensions, m = n.layers[j].inputs*n.layers[j].outputs; CHECK_ALL_NEAR(n.layers[j].weights,want,m,1e-7); want += m; CHECK_ALL_NEAR(n.layers[j].biases,want,n.layers[j].outputs,1e-7); want += n.layers[j].outputs; if (layers[j].state) { CHECK_ALL_NEAR(gains[j],want,d,1e-7); want += 2*d; CHECK_ALL_NEAR(means[j],stats,d,1e-7); stats += d; CHECK_ALL_NEAR(vars[j],stats,d,1e-7); stats += d; } }
+    }
+}
 int main(void) {
     fixture f = fixture_open("tests/fixtures/networks.txt");
-    initializers(&f); runs(&f); batch_runs(&f); fixture_close(&f);
+    initializers(&f); runs(&f); batch_runs(&f); batch_fits(&f); fixture_close(&f);
     puts("training run tests passed"); return 0;
 }
