@@ -271,7 +271,7 @@ static gf_status combine(search *s, const size_t *members, size_t count, const d
     a->low = mark; return GF_OK;
 }
 static gf_status ensembles(search *s, gf_auto_fit_report *r, size_t full, size_t members[GF_AUTO_MAX_MEMBERS], size_t *member_count, double *votes, double *scores) {
-    arena *a = s->a; size_t i, j, best[3], count = 0, n, k = s->outputs, mark = a->low, *rows, f; int method; double *joined, *meta, *biases; gf_status status;
+    arena *a = s->a; size_t i, j, best[3], count = 0, n, k = s->outputs, mark = a->low, *rows, f; int method; double *joined, *meta, *biases; gf_status status = GF_OK;
     for (i = 0; i < 3; ++i) best[i] = NONE;
     for (i = 0; i < r->count; ++i) { const gf_auto_candidate *c = &r->results[i].measured; size_t *b = &best[r->results[i].learner]; if (!c->available || c->rows != full || isnan(c->mean)) continue; if (*b == NONE || (r->maximize ? c->mean > r->results[*b].measured.mean : c->mean < r->results[*b].measured.mean)) *b = i; }
     for (i = 0; i < 3; ++i) if (best[i] != NONE) { double mean = r->results[best[i]].measured.mean; for (j = count++; j && (r->maximize ? mean > r->results[members[j-1]].measured.mean : mean < r->results[members[j-1]].measured.mean); --j) members[j] = members[j-1]; members[j] = best[i]; }

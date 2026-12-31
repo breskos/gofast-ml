@@ -6,7 +6,7 @@
 #define COUNT(a) (sizeof (a)/sizeof *(a))
 static void say(gf_label l) { printf("%.*s", (int)l.length, l.data); }
 int fit_records(const gf_records *d, const gf_records_config *c, void **memory, gf_records_model *m, gf_records_report *r) {
-    size_t bytes = 1 << 16; gf_status status; int tries;
+    size_t bytes = 1 << 16; gf_status status = GF_BUFFER_TOO_SMALL; int tries;
     for (tries = 0; tries < 40; ++tries) { *memory = malloc(bytes); if (!*memory) return fail("the search needs %.0f MB, which this machine does not have", (double)bytes/1e6); status = gf_records_fit(d, c, *memory, bytes, m, r); if (status != GF_BUFFER_TOO_SMALL) break; free(*memory); *memory = NULL; bytes = r->needed; }
     if (status == GF_OK) return 0;
     if (status == GF_INVALID_FORMAT && r->error_row != SIZE_MAX && r->error_field != SIZE_MAX) { gf_text_span v = d->cells[r->error_row*d->fields+r->error_field]; fail("row %zu, column \"%.*s\": the value \"%.*s\" cannot be used", r->error_row+1, (int)d->names[r->error_field].length, d->names[r->error_field].data, (int)(v.length < 60 ? v.length : 60), v.data); }
@@ -131,7 +131,8 @@ static int command_explain(int argc, char **argv) {
     if (!parse_records(data, size, m, &r)) return fail("%s: %s", paths[1], r.error);
     scratch = scratch_for(m, &n); phi = need(m->group_count, sizeof *phi); scores = need(m->label_count+1, sizeof *scores);
     for (i = 0; i < r.rows; ++i) { const gf_text_span *c = r.cells+i*m->field_count; gf_records_prediction p; gf_auto_explanation e; char *text; double most = 0, rest = 0; size_t shown = 0; nt = gf_records_text_scratch(c, m->field_count); text = need(nt, 1); if (gf_records_predict(m, NULL, c, m->field_count, scores, m->label_count ? m->label_count : 1, &p, scratch, n, text, nt) != GF_OK || gf_records_explain(m, NULL, c, m->field_count, p.class_index, &e, phi, m->group_count, scratch, n, text, nt) != GF_OK) return fail("record %zu does not fit the model", i+1);
-        if (m->label_count) { say(p.label); printf(": probability"); } else { say(m->names[m->target]); printf(": value"); } printf(" %.6g = base %.6g + contributions%s\n\n  %-28s contribution\n", e.value, e.base, e.exact ? " (exact)" : " (from 64 orders of the columns)", "column"); for (j = 0; j < m->group_count; ++j) most = fmax(most, fabs(phi[j]));
+        if (m->label_count) { say(p.label); printf(": probability"); } else { say(m->names[m->target]); printf(": value"); }
+        printf(" %.6g = base %.6g + contributions%s\n\n  %-28s contribution\n", e.value, e.base, e.exact ? " (exact)" : " (from 64 orders of the columns)", "column"); for (j = 0; j < m->group_count; ++j) most = fmax(most, fabs(phi[j]));
         for (;;) { size_t best = SIZE_MAX, field, lag, window, bar; char name[80]; for (j = 0; j < m->group_count; ++j) if (!isnan(phi[j]) && (best == SIZE_MAX || fabs(phi[j]) > fabs(phi[best]))) best = j; if (best == SIZE_MAX) break; if (top && shown == top) { rest += phi[best]; phi[best] = NAN; continue; } ++shown; gf_records_group(m, best, &field, &lag, &window); snprintf(name, sizeof name, lag ? "%.*s, %zu before" : window ? "%.*s, mean of %zu" : "%.*s", (int)(m->names[field].length < 50 ? m->names[field].length : 50), m->names[field].data, lag ? lag : window); printf("  %-28s %+-12.4g ", name, phi[best]); for (bar = most > 0 ? (size_t)(20*fabs(phi[best])/most+.5) : 0; bar; --bar) putchar(phi[best] > 0 ? '+' : '-'); putchar('\n'); phi[best] = NAN; }
         if (top && m->group_count > top) printf("  %-28s %+.4g\n", "all others", rest);
         putchar('\n'); free(text); }
