@@ -8,6 +8,8 @@ available features and remaining work are described below.
 The [implementation status](docs/implementation-status.md) separates
 available APIs, missing Go features and measured quality gates. The
 [roadmap](ROADMAP.md) maps them to reference versions.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development and PR checks and
+[SECURITY.md](SECURITY.md) for private vulnerability reporting.
 
 ## Available now
 

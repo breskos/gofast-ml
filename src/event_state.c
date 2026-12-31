@@ -81,7 +81,8 @@ gf_status gf_event_state_size(const gf_pending_events *p,const gf_event_replay *
     if (!bytes) return GF_INVALID_ARGUMENT;
     status=source_check(p,r,h,v,now,&count); if (status!=GF_OK) return status;
     status=layout(p->inputs,p->outputs,r->outputs,count,r->length,h->length,&a,&b,&total);
-    if (status==GF_OK) *bytes=total; return status;
+    if (status==GF_OK) *bytes=total;
+    return status;
 }
 static void write_replay(unsigned char *p,const gf_event_replay *r,size_t record) {
     size_t i,j,stride=r->inputs+r->outputs;
