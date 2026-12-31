@@ -66,7 +66,7 @@ static void errors(void) {
     put32(b+8,1); CHECK(gf_network32_open(&n,b,size)==GF_INVALID_FORMAT);
 }
 static void go_fixture(void) {
-    unsigned char b[512], mutated[512]; FILE *f=fopen("tests/network.gln","rb"); size_t size,i,index,len; gf_network32 n;
+    unsigned char b[512], mutated[512]; FILE *f=fopen("tests/fixtures/network.gln","rb"); size_t size,i,index,len; gf_network32 n;
     float x[2]={0.7f,-1.2f}, y[2], scratch[6]; const char *label;
     CHECK(f!=NULL); size=fread(b,1,sizeof b,f); CHECK(!ferror(f)); CHECK(fclose(f)==0);
     CHECK(gf_network32_open(&n,b,size)==GF_OK);

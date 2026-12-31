@@ -144,7 +144,7 @@ static void export32(void) {
     CHECK(gf_dense_export32_size(&n,labels,2,&size)==GF_OK && size==66);
     CHECK(gf_dense_export32(&n,labels,2,bytes,size-1,&written)==GF_BUFFER_TOO_SMALL);
     CHECK(gf_dense_export32(&n,labels,2,bytes,sizeof bytes,&written)==GF_OK && written==size);
-    f=fopen("tests/dense_export.gln","rb"); CHECK(f!=NULL); got=fread(reference,1,sizeof reference,f);
+    f=fopen("tests/fixtures/dense_export.gln","rb"); CHECK(f!=NULL); got=fread(reference,1,sizeof reference,f);
     CHECK(!ferror(f)); CHECK(fclose(f)==0); CHECK(got==size && !memcmp(bytes,reference,size));
     CHECK(gf_network32_open(&model,bytes,size)==GF_OK && model.labels==2);
     CHECK(gf_dense_export32_size(&n,NULL,1,&size)==GF_INVALID_ARGUMENT);
@@ -281,7 +281,7 @@ static void layer_norm_export(void) {
     gf_dense_network n={layers,2}; gf_label labels[]={{"first",5},{"second",6}};
     unsigned char output[256],reference[256]; size_t size,got; FILE *f;
     CHECK(gf_dense_export32(&n,labels,2,output,sizeof output,&size)==GF_OK);
-    f=fopen("tests/network.gln","rb"); CHECK(f!=NULL); got=fread(reference,1,sizeof reference,f);
+    f=fopen("tests/fixtures/network.gln","rb"); CHECK(f!=NULL); got=fread(reference,1,sizeof reference,f);
     CHECK(!ferror(f)); CHECK(fclose(f)==0); CHECK(got==size && !memcmp(output,reference,size));
 }
 static void layer_norm_stacked_and_fit(void) {

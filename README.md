@@ -212,7 +212,7 @@ if (gf_network32_open(&net, model_data, model_size) == GF_OK &&
 ```
 
 The scratch size is measured in floats. See the header for ownership and
-aliasing requirements. `tests/network.gln` was produced with gopher-learn
+aliasing requirements. `tests/fixtures/network.gln` was produced with gopher-learn
 v0.21.1 and is used to check interoperability against its output.
 
 ## Streaming tree example
