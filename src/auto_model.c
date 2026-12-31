@@ -5,10 +5,10 @@
 #define LIMIT ((size_t)1 << 28)
 static size_t product(gf_archive *a, size_t x, size_t y) { if (y && x > SIZE_MAX/y) { gf_archive_fail(a, GF_INVALID_FORMAT); return 0; } return x*y; }
 static void walk_node(gf_archive *a, gf_tree_node *n, size_t index, size_t nodes, size_t codes, size_t width) {
-    int leaf, flags = (n->missing_left != 0)+2*(n->categorical != 0); gf_archive_int(a, &flags, 3); n->missing_left = flags & 1; n->categorical = flags >> 1; if (a->reading) n->left = n->right = GF_TREE_LEAF;
+    int leaf, flags = (n->missing_left != 0)+2*(n->categorical != 0); gf_archive_int(a, &flags, 3); n->missing_left = flags & 1; n->categorical = (unsigned char)(flags >> 1); if (a->reading) n->left = n->right = GF_TREE_LEAF;
     gf_archive_u32(a, &n->feature); gf_archive_double(a, &n->value); gf_archive_double(a, &n->cover); leaf = n->feature == GF_TREE_LEAF; if (leaf) return;
     gf_archive_u32(a, &n->left); gf_archive_u32(a, &n->right); gf_archive_double(a, &n->threshold); gf_archive_double(a, &n->gain);
-    if (n->categorical) { gf_archive_size(a, &n->category_offset, codes); gf_archive_size(a, &n->category_count, codes-n->category_offset); }
+    if (n->categorical) { size_t offset = n->category_offset, count = n->category_count; gf_archive_size(a, &offset, codes); gf_archive_size(a, &count, codes-offset); n->category_offset = (uint32_t)offset; n->category_count = (uint32_t)count; }
     /* children behind their parent exclude cycles */
     if (a->reading && (n->feature >= width || n->left <= index || n->right <= index || n->left >= nodes || n->right >= nodes)) gf_archive_fail(a, GF_INVALID_FORMAT);
 }

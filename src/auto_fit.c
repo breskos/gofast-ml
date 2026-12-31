@@ -129,7 +129,8 @@ static gf_status fit_trees(search *s, const recipe *r, double *x, double *y, dou
     gf_gbdt_train_config c; gf_gbdt_validation v; gf_gbdt_bin_map map; size_t nd, ni, nf, sample, *counts, *indices; double *edges, *scratch, *values; unsigned char *missing; gf_gbdt_train_frame *frames; const unsigned char *categorical = m->native ? s->d->categorical : NULL; gf_status status;
     TRY(gf_gbdt_quantile_sample_capacity(n, &sample)); NEW(edges, m->width*255); NEW(counts, m->width); NEW(missing, m->width); NEW(values, sample);
     TRY(gf_gbdt_quantile_bins_fit(&map, x, n, m->width, 256, categorical, edges, m->width*255, counts, m->width, missing, m->width, values, sample));
-    memset(&c, 0, sizeof c); c.rounds = r->rounds; c.max_depth = r->depth; c.min_leaf = least; c.learning_rate = r->rate; c.l2 = r->l2; c.subsample = r->subsample; c.seed = seed; c.bin_map = &map;
+    if (n <= SIZE_MAX/m->width) { uint8_t *bins; size_t cells; NEW(bins, n*m->width); TRY(gf_gbdt_bin_map_encode(&map, x, n, m->width, categorical, bins, n*m->width, &map)); TRY(gf_gbdt_histogram_workspace(n, m->width, r->depth, &cells)); memset(&c, 0, sizeof c); NEW(c.histograms, cells); c.histogram_count = cells; }
+    c.rounds = r->rounds; c.max_depth = r->depth; c.min_leaf = least; c.learning_rate = r->rate; c.l2 = r->l2; c.subsample = r->subsample; c.seed = seed; c.bin_map = &map;
     if (categorical) { c.categorical = categorical; c.categorical_count = m->width; c.category_storage = codes; c.category_capacity = code_count; }
     if (held) { memset(&v, 0, sizeof v); v.data = x+n*m->width; v.targets = y+n; v.weights = w+n; v.rows = held; NEW(v.scores, held*s->outputs); v.score_capacity = held*s->outputs; c.validation = &v; }
     TRY(categorical ? gf_gbdt_train_workspace_categorical(n, m->width, r->depth, s->d->classes, &nd, &ni, &nf) : gf_gbdt_train_workspace(n, 256, r->depth, s->d->classes, &nd, &ni, &nf));
@@ -404,7 +405,7 @@ static gf_status check(const gf_auto_data *d, const gf_auto_config *in, gf_auto_
 gf_status gf_auto_memory_bound(size_t rows, size_t width, size_t k, int categorical, int timed, size_t *bytes) {
     double n = (double)rows, w = (double)width, o = (double)k, boosted = o > 2 ? o : 1, leaves = (double)leaf_limit(rows), small = leaves < 32 ? leaves : 32, big = rows >= 300 ? 800*leaves : 0, nodes, meta = 3*o, one, total;
     nodes = boosted*2*(big > 200*small ? big : 200*small)*(double)sizeof(gf_tree_node)+boosted*800*(double)sizeof(gf_tree)+(categorical ? boosted*(big > 200*small ? big : 200*small)*32*4 : 0);
-    one = nodes+8*(3*n*w+n*(4+2*o)+w*300+w*1300+(64+w)*o*40+w*w*4+70000)+w*o*8*30;               /* one member while it trains */
+    one = nodes+n*w+8*(3*n*w+11*768*w+2*n+n*(4+2*o)+w*300+w*1300+(64+w)*o*40+w*w*4+70000)+w*o*8*30;               /* one member while it trains */
     total = nodes*2+one+8*(SLOTS*n*o+8*n+4*o+2*n*o)+8*n*(8*o+12)+meta*meta*200+8*n*3*o; /* two finished members, search state, calibration and stacking */
     if (timed || k > 2) total += 8*n*o*4;
     total = total*1.05+65536; if (!(total < (double)(SIZE_MAX/2))) return GF_OVERFLOW;

@@ -132,14 +132,20 @@ gf_status gf_dense_export32(const gf_dense_network *n, const gf_label *labels,
 /* Dropout draws layer by layer for the whole batch, but samples are computed
  * one at a time: each layer of a sample starts at its place in the stream. */
 typedef struct { double *masks; double drop; const gf_random *stream; size_t batch, sample; } dropout_state;
+/* Eight sums side by side, which a compiler can put into vector registers. */
+static double dot(const double *a, const double *b, size_t n) {
+    double s[8]={0,0,0,0,0,0,0,0}; size_t i=0,k;
+    for (;i+8<=n;i+=8) for (k=0;k<8;++k) s[k]+=a[i+k]*b[i+k];
+    for (;i<n;++i) s[0]+=a[i]*b[i];
+    return ((s[0]+s[1])+(s[2]+s[3]))+((s[4]+s[5])+(s[6]+s[7]));
+}
 static gf_status forward(const gf_dense_network *n, const double *input, double *acts,
                          const dropout_state *dropout) {
-    size_t i,j,k,offset=0; const double *in=input;
+    size_t i,j,offset=0; const double *in=input;
     for (i=0;i<n->count;++i) {
         const gf_dense_layer *l=n->layers+i; double *out=acts+offset;
         for (j=0;j<l->outputs;++j) {
-            double v=l->biases[j];
-            for (k=0;k<l->inputs;++k) v+=l->weights[j*l->inputs+k]*in[k];
+            double v=l->biases[j]+dot(l->weights+j*l->inputs,in,l->inputs);
             if (!isfinite(v)) return GF_OVERFLOW;
             out[j]=v;
         }
@@ -250,8 +256,12 @@ gf_status gf_dense_loss_weighted(const gf_dense_network *n, const double *x, siz
     if (!isfinite(total)) return GF_OVERFLOW;
     *loss=total/sum; return GF_OK;
 }
+static void adam_factors(const gf_optimizer *opt, double *c1, double *c2) {
+    *c1=*c2=1;
+    if (opt && opt->kind==GF_OPT_ADAM) { *c1=1-pow(opt->beta1,(double)(opt->step+1)); *c2=1-pow(opt->beta2,(double)(opt->step+1)); }
+}
 static gf_status update(double *parameter, double gradient, double rate, double decay,
-                        gf_optimizer *opt, size_t index, int commit) {
+                        gf_optimizer *opt, size_t index, int commit, double c1, double c2) {
     double result, first=0, second=0, base;
     if (!isfinite(*parameter) || !isfinite(gradient)) return GF_OVERFLOW;
     base=*parameter*(1-rate*decay);
@@ -260,8 +270,6 @@ static gf_status update(double *parameter, double gradient, double rate, double 
         first=opt->beta1*opt->first[index]-rate*gradient;
         result=base+first;
     } else {
-        double c1=1-pow(opt->beta1,(double)(opt->step+1));
-        double c2=1-pow(opt->beta2,(double)(opt->step+1));
         first=opt->beta1*opt->first[index]+(1-opt->beta1)*gradient;
         second=opt->beta2*opt->second[index]+(1-opt->beta2)*gradient*gradient;
         result=base-rate*(first/c1)/(sqrt(second/c2)+opt->epsilon);
@@ -279,7 +287,7 @@ static gf_status train(gf_dense_network *n, const double *x, size_t nx,
                        const double *target, size_t nt, size_t batch, double rate,
                        const double *sample_weights, gf_optimizer *optimizer, double dropout, gf_random *rng,
                        double *loss, double *scratch, size_t ns) {
-    size_t a,p,d,o,s,i,j,k,off,po; double total=0,*delta,*grad,*masks=NULL,scale,norm=0; gf_status status;
+    size_t a,p,d,o,s,i,j,k,off,po; double total=0,*delta,*grad,*masks=NULL,scale,norm=0,c1,c2; gf_status status;
     dropout_state drop;
     if (!x || !target || !loss || !scratch || !batch || !isfinite(rate) || rate<=0) return GF_INVALID_ARGUMENT;
     status=gf_dense_requirements(n,&a,&p); if (status!=GF_OK) return status;
@@ -332,8 +340,7 @@ static gf_status train(gf_dense_network *n, const double *x, size_t nx,
                 /* The current layer's activation is no longer needed: reuse
                  * its space for normalized preactivations during backprop. */
                 for (j=0;j<l->outputs;++j) {
-                    double v=l->biases[j];
-                    for (k=0;k<l->inputs;++k) v+=l->weights[j*l->inputs+k]*in[k];
+                    double v=l->biases[j]+dot(l->weights+j*l->inputs,in,l->inputs);
                     scratch[off+j]=v; mean+=v;
                 }
                 mean/=(double)l->outputs;
@@ -352,11 +359,15 @@ static gf_status train(gf_dense_network *n, const double *x, size_t nx,
                     delta[off+j]=inv*(delta[off+j]-m1-scratch[off+j]*m2);
             }
             for (j=0;j<l->outputs;++j) {
-                double g=delta[off+j]; grad[po+weights+j]+=g;
-                for (k=0;k<l->inputs;++k) grad[po+j*l->inputs+k]+=g*in[k];
+                double g=delta[off+j],*row=grad+po+j*l->inputs; grad[po+weights+j]+=g;
+                for (k=0;k<l->inputs;++k) row[k]+=g*in[k];
+            }
+            if (i>1) {
+                double *before=delta+off-l->inputs; memset(before,0,l->inputs*sizeof(*before));
+                for (j=0;j<l->outputs;++j) { const double *row=l->weights+j*l->inputs; double g=delta[off+j]; for (k=0;k<l->inputs;++k) before[k]+=row[k]*g; }
             }
             if (i>1) for (k=0;k<l->inputs;++k) {
-                double v=0; for (j=0;j<l->outputs;++j) v+=l->weights[j*l->inputs+k]*delta[off+j];
+                double v=delta[off-l->inputs+k];
                 if (masks) {
                     double mask=masks[off-l->inputs+k];
                     delta[off-l->inputs+k]=mask ? v*derivative(n->layers[i-2].activation,in[k]/mask)*mask : 0;
@@ -371,22 +382,23 @@ static gf_status train(gf_dense_network *n, const double *x, size_t nx,
     if (!isfinite(norm)) return GF_OVERFLOW;
     scale=1/(double)batch;
     if (optimizer && optimizer->clip_norm>0 && norm>optimizer->clip_norm) scale*=optimizer->clip_norm/norm;
+    adam_factors(optimizer,&c1,&c2);
     for (k=0;k<2;++k) {
         po=0;
         for (i=0;i<n->count;++i) {
             gf_dense_layer *l=n->layers+i; size_t weights=l->inputs*l->outputs;
             for (j=0;j<weights;++j) {
-                status=update(&l->weights[j],grad[po+j]*scale,rate,optimizer ? optimizer->weight_decay : 0,optimizer,po+j,(int)k);
+                status=update(&l->weights[j],grad[po+j]*scale,rate,optimizer ? optimizer->weight_decay : 0,optimizer,po+j,(int)k,c1,c2);
                 if (status!=GF_OK) return status;
             }
             for (j=0;j<l->outputs;++j) {
-                status=update(&l->biases[j],grad[po+weights+j]*scale,rate,0,optimizer,po+weights+j,(int)k);
+                status=update(&l->biases[j],grad[po+weights+j]*scale,rate,0,optimizer,po+weights+j,(int)k,c1,c2);
                 if (status!=GF_OK) return status;
             }
             if (l->gain) for (j=0;j<l->outputs;++j) {
-                status=update(&l->gain[j],grad[po+weights+l->outputs+j]*scale,rate,0,optimizer,po+weights+l->outputs+j,(int)k);
+                status=update(&l->gain[j],grad[po+weights+l->outputs+j]*scale,rate,0,optimizer,po+weights+l->outputs+j,(int)k,c1,c2);
                 if (status!=GF_OK) return status;
-                status=update(&l->shift[j],grad[po+weights+2*l->outputs+j]*scale,rate,0,optimizer,po+weights+2*l->outputs+j,(int)k);
+                status=update(&l->shift[j],grad[po+weights+2*l->outputs+j]*scale,rate,0,optimizer,po+weights+2*l->outputs+j,(int)k,c1,c2);
                 if (status!=GF_OK) return status;
             }
             po+=weights+l->outputs+(l->gain ? 2*l->outputs : 0);
@@ -571,27 +583,28 @@ static gf_status custom_optimizer_valid(const gf_optimizer *opt,size_t parameter
 }
 static gf_status custom_apply(gf_dense_network *net,const double *sum,size_t parameters,size_t batch,
                                double rate,gf_optimizer *optimizer) {
-    size_t i,j,k,offset; double norm=0,scale; gf_status status;
+    size_t i,j,k,offset; double norm=0,scale,c1,c2; gf_status status;
     for (i=0;i<parameters;++i) norm+=sum[i]*sum[i];
     norm=sqrt(norm)/(double)batch; if (!isfinite(norm)) return GF_OVERFLOW;
     scale=1/(double)batch;
     if (optimizer && optimizer->clip_norm>0 && norm>optimizer->clip_norm) scale*=optimizer->clip_norm/norm;
+    adam_factors(optimizer,&c1,&c2);
     for (k=0;k<2;++k) {
         offset=0;
         for (i=0;i<net->count;++i) {
             gf_dense_layer *layer=&net->layers[i]; size_t nw=layer->inputs*layer->outputs;
             for (j=0;j<nw;++j) {
-                status=update(&layer->weights[j],sum[offset+j]*scale,rate,optimizer?optimizer->weight_decay:0,optimizer,offset+j,(int)k);
+                status=update(&layer->weights[j],sum[offset+j]*scale,rate,optimizer?optimizer->weight_decay:0,optimizer,offset+j,(int)k,c1,c2);
                 if (status!=GF_OK) return status;
             }
             for (j=0;j<layer->outputs;++j) {
-                status=update(&layer->biases[j],sum[offset+nw+j]*scale,rate,0,optimizer,offset+nw+j,(int)k);
+                status=update(&layer->biases[j],sum[offset+nw+j]*scale,rate,0,optimizer,offset+nw+j,(int)k,c1,c2);
                 if (status!=GF_OK) return status;
             }
             if (layer->gain) for (j=0;j<layer->outputs;++j) {
-                status=update(&layer->gain[j],sum[offset+nw+layer->outputs+j]*scale,rate,0,optimizer,offset+nw+layer->outputs+j,(int)k);
+                status=update(&layer->gain[j],sum[offset+nw+layer->outputs+j]*scale,rate,0,optimizer,offset+nw+layer->outputs+j,(int)k,c1,c2);
                 if (status!=GF_OK) return status;
-                status=update(&layer->shift[j],sum[offset+nw+2*layer->outputs+j]*scale,rate,0,optimizer,offset+nw+2*layer->outputs+j,(int)k);
+                status=update(&layer->shift[j],sum[offset+nw+2*layer->outputs+j]*scale,rate,0,optimizer,offset+nw+2*layer->outputs+j,(int)k,c1,c2);
                 if (status!=GF_OK) return status;
             }
             offset+=nw+layer->outputs+(layer->gain?2*layer->outputs:0);

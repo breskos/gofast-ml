@@ -8,9 +8,10 @@ extern "C" {
 #define GF_TREE_LEAF UINT32_MAX
 typedef struct {
     uint32_t feature, left, right;
-    double threshold, value, gain, cover;
-    size_t category_offset, category_count;
-    int missing_left, categorical;
+    unsigned char missing_left, categorical; /* 0 or 1 */
+    double threshold, value;                 /* prediction reads up to here */
+    double gain, cover;
+    uint32_t category_offset, category_count;
 } gf_tree_node;
 typedef struct {
     const gf_tree_node *nodes;
@@ -157,8 +158,12 @@ typedef struct {
     double quantile_alpha; /* zero selects .5 for quantile loss */
     const gf_gbdt_validation *validation;
     const gf_gbdt_bin_map *bin_map; /* NULL keeps equal-width bins */
+    /* Optional: gf_gbdt_histogram_workspace doubles make training several
+     * times faster, by computing one of two children from its parent. Needs a
+     * bin_map with binned and has_missing. Results differ in rounding only. */
+    double *histograms; size_t histogram_count;
 } gf_gbdt_train_config;
-typedef struct { size_t node, begin, end, depth; double lower_bound, upper_bound; } gf_gbdt_train_frame;
+typedef struct { size_t node, begin, end, depth, histogram; double lower_bound, upper_bound; } gf_gbdt_train_frame;
 /* A bounded, single-threaded histogram training subset for squared-error or
  * quantile
  * regression (classes=0) or classification (classes>=2). Classification
@@ -187,6 +192,7 @@ gf_status gf_gbdt_train_workspace_ex(size_t rows, size_t features, size_t bins, 
                                       size_t classes, size_t *doubles, size_t *indices, size_t *frames);
 gf_status gf_gbdt_train_workspace_categorical(size_t rows, size_t features, size_t max_depth,
                                                size_t classes, size_t *doubles, size_t *indices, size_t *frames);
+gf_status gf_gbdt_histogram_workspace(size_t rows, size_t features, size_t max_depth, size_t *doubles);
 gf_status gf_gbdt_train(gf_gbdt *model, const double *data, const double *targets,
                          const double *sample_weights, size_t rows, size_t features,
                          size_t classes, const gf_gbdt_train_config *config,

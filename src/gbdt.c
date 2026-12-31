@@ -74,23 +74,23 @@ gf_status gf_gbdt_scores(const gf_gbdt *m,const double *input,size_t ni,double *
     if (ni!=m->inputs || no!=m->outputs) return GF_DIMENSION_MISMATCH;
     memcpy(output,m->base,no*sizeof(*output));
     for (i=0;i<m->tree_count;++i) {
-        const gf_tree *t=&m->trees[i]; size_t node=0,steps=0;
-        if (!t->nodes || !t->node_count) return GF_INVALID_FORMAT;
-        for (;;) {
-            const gf_tree_node *n;
-            if (node>=t->node_count || steps++>=t->node_count) return GF_INVALID_FORMAT;
-            n=&t->nodes[node];
-            if (n->feature==GF_TREE_LEAF) {
-                output[i%m->outputs]+=n->value;
-                if (!isfinite(output[i%m->outputs])) return GF_OVERFLOW;
-                break;
+        const gf_tree *t=&m->trees[i]; const gf_tree_node *nodes=t->nodes,*n; size_t node=0,steps=0,count=t->node_count,slot=no>1?i%no:0;
+        if (!nodes || !count) return GF_INVALID_FORMAT;
+        for (n=nodes;n->feature!=GF_TREE_LEAF;n=nodes+node) {
+            double x;
+            if (n->feature>=ni || steps++>=count) return GF_INVALID_FORMAT;
+            x=input[n->feature];
+            if (!n->categorical) node=(x<=n->threshold)|((x!=x)&n->missing_left)?n->left:n->right; /* no branch to mispredict */
+            else {
+                if (n->category_offset>t->category_count || n->category_count>t->category_count-n->category_offset ||
+                    (n->category_count && !t->categories)) return GF_INVALID_FORMAT;
+                node=left_for(t,n,x)?n->left:n->right;
             }
-            if (n->feature>=ni || n->category_offset>t->category_count ||
-                n->category_count>t->category_count-n->category_offset ||
-                (n->category_count && !t->categories)) return GF_INVALID_FORMAT;
-            node=left_for(t,n,input[n->feature])?n->left:n->right;
+            if (node>=count) return GF_INVALID_FORMAT;
         }
+        output[slot]+=n->value;
     }
+    for (i=0;i<no;++i) if (!isfinite(output[i])) return GF_OVERFLOW;
     return GF_OK;
 }
 gf_status gf_gbdt_probabilities(const gf_gbdt *m,const double *input,size_t ni,double *output,size_t no) {

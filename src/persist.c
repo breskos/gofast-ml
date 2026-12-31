@@ -1006,7 +1006,7 @@ static gf_status gbdt_read_array(json_reader *r,gf_gbdt_json_storage *s,size_t b
                 else node->right=(uint32_t)value;
             }
         } else if (field==7) {
-            status=boolean(r,&node->missing_left); if (status!=GF_OK) return status;
+            { int flag=0; status=boolean(r,&flag); if (status!=GF_OK) return status; node->missing_left=(unsigned char)flag; }
         } else {
             double value;
             status=number(r,&value); if (status!=GF_OK) return status;

@@ -33,7 +33,7 @@ COVERAGE = $(BUILD)/coverage
 COVERAGE_BINARIES = $(COVERAGE)/$(notdir $(firstword $(TESTS))) \
 	$(patsubst $(BUILD)/%,-object=$(COVERAGE)/%,$(wordlist 2,999,$(TESTS)) $(OBJECTS))
 
-.PHONY: all test cli check-cli bench install examples sanitize coverage coverage-report clean
+.PHONY: all test cli check-cli bench embedded-size install examples sanitize coverage coverage-report clean
 .SECONDARY:
 all: $(BUILD)/libgofast.a
 
@@ -66,6 +66,14 @@ $(BUILD)/examples/%: examples/%.c $(BUILD)/libgofast.a | $(BUILD)/examples
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLOAT) $(WARN) $(DEPFLAGS) $< $(BUILD)/libgofast.a -lm -o $@
 $(BUILD)/check_coverage: tools/check_coverage.c | $(BUILD)
 	$(CC) -O2 $(WARN) $< -o $@
+
+$(BUILD)/bench: bench/bench.c $(BUILD)/libgofast.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLOAT) $(WARN) $(DEPFLAGS) $< $(BUILD)/libgofast.a -lm -o $@
+bench: $(BUILD)/bench
+	$(BUILD)/bench
+# Code size of the embedded profile, compiled with clang for a Cortex-M4.
+embedded-size:
+	sh tools/embedded/size.sh
 
 test: $(TESTS)
 	@set -e; for test in $(TESTS); do ./$$test; done

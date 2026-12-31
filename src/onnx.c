@@ -159,7 +159,7 @@ static gf_status encode_metadata(pb_writer *w,const void *arg) {
 static gf_status encode_model(pb_writer *w,const void *arg) {
     const gf_dense_network *net=(const gf_dense_network *)arg; size_t pred,train,i; gf_status s;
     s=gf_dense_requirements(net,&pred,&train); if (s!=GF_OK) return s;
-    for (i=0;i<net->count;++i) if (net->layers[i].inputs>INT64_MAX || net->layers[i].outputs>INT64_MAX) return GF_OVERFLOW;
+    for (i=0;i<net->count;++i) if ((uint64_t)net->layers[i].inputs>INT64_MAX || (uint64_t)net->layers[i].outputs>INT64_MAX) return GF_OVERFLOW;
     s=field_uint(w,1,8); if (s!=GF_OK) return s;
     s=field_string(w,2,"gofast-ml"); if (s!=GF_OK) return s;
     s=field_message(w,8,encode_opset,NULL); if (s!=GF_OK) return s;
@@ -310,13 +310,13 @@ static gf_status encode_tree_metadata(pb_writer *w,const void *arg) {
 static gf_status validate_gbdt_model(const gf_gbdt *model) {
     size_t i,j;
     if (!model || !model->inputs || !model->outputs || !model->base || !model->tree_count || !model->trees ||
-        model->tree_count%model->outputs || model->inputs>INT64_MAX || model->outputs>INT64_MAX || model->tree_count>INT64_MAX ||
+        model->tree_count%model->outputs || (uint64_t)model->inputs>INT64_MAX || (uint64_t)model->outputs>INT64_MAX || (uint64_t)model->tree_count>INT64_MAX ||
         (model->classes==0 && model->outputs!=1) || model->classes==1 ||
         (model->classes==2 && model->outputs!=1) || (model->classes>2 && model->outputs!=model->classes)) return GF_INVALID_ARGUMENT;
     for (i=0;i<model->outputs;++i) if (!isfinite(model->base[i]) || fabs(model->base[i])>FLT_MAX) return GF_INVALID_ARGUMENT;
     for (i=0;i<model->tree_count;++i) {
         const gf_tree *tree=model->trees+i;
-        if (!tree->nodes || !tree->node_count || tree->node_count>INT64_MAX) return GF_INVALID_FORMAT;
+        if (!tree->nodes || !tree->node_count || (uint64_t)tree->node_count>INT64_MAX) return GF_INVALID_FORMAT;
         for (j=0;j<tree->node_count;++j) {
             const gf_tree_node *node=tree->nodes+j;
             if (node->feature==GF_TREE_LEAF) { if (!isfinite(node->value) || fabs(node->value)>FLT_MAX) return GF_INVALID_FORMAT; }
