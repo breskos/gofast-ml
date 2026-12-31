@@ -460,7 +460,7 @@ static gf_status network_json_read(const char *json, size_t length, gf_network_j
     if (status!=GF_OK || (labels && labels!=parsed.layers[layers-1].outputs)) return GF_INVALID_FORMAT;
     if (mode==2) {
         gf_batch_network candidate; size_t doubles,offsets,caches;
-        candidate.network=&parsed; candidate.layers=batch_layers; candidate.count=layers; candidate.random_state=0;
+        candidate.network=&parsed; candidate.layers=batch_layers; candidate.count=layers; gf_random_init(&candidate.random,0);
         status=gf_batch_network_workspace(&candidate,2,&doubles,&offsets,&caches);
         if (status!=GF_OK) return status;
     }
@@ -476,7 +476,7 @@ gf_status gf_network_json_read_inference(const char *json,size_t length,gf_netwo
 }
 gf_status gf_batch_network_json_read(const char *json,size_t length,gf_network_json_storage *storage,
                                       gf_batch_layer *batch_layers,gf_batchnorm *batch_states,size_t capacity,
-                                      uint64_t random_state,gf_dense_network *network,gf_batch_network *out,
+                                      uint64_t random_seed,gf_dense_network *network,gf_batch_network *out,
                                       size_t *label_count) {
     gf_status status; gf_batch_network result;
     if (!storage || !batch_layers || !batch_states || !network || !out || !label_count) return GF_INVALID_ARGUMENT;
@@ -484,7 +484,7 @@ gf_status gf_batch_network_json_read(const char *json,size_t length,gf_network_j
     if (capacity>SIZE_MAX/sizeof(*batch_layers) || capacity>SIZE_MAX/sizeof(*batch_states)) return GF_OVERFLOW;
     status=network_json_read(json,length,storage,network,label_count,2,batch_layers,batch_states);
     if (status!=GF_OK) return status;
-    result.network=network; result.layers=batch_layers; result.count=network->count; result.random_state=random_state;
+    result.network=network; result.layers=batch_layers; result.count=network->count; gf_random_init(&result.random,random_seed);
     *out=result; return GF_OK;
 }
 typedef struct { char *out; size_t count; } json_writer;

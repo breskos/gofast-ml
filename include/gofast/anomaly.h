@@ -19,7 +19,7 @@ typedef struct {
     uint32_t *dimensions_by_node, *mass;
 } gf_hst;
 /* Fixed-memory half-space trees. Zero config fields use the Go defaults;
- * the seeded random stream is specific to gofast-ml. Buffers must remain
+ * equal seeds and records give the trees and scores of gopher-learn. Buffers must remain
  * distinct and alive, and detector fields must not be modified by callers.
  * No allocation or internal locking. score returns GF_END until one full
  * window has been learned. Learning failures can leave state modified. */

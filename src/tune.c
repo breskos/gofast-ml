@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "gofast/tune.h"
+#include "gofast/random.h"
 #include <math.h>
 #include <string.h>
 
@@ -30,24 +31,17 @@ gf_status gf_tune_grid(const gf_tune_axis *axes,size_t dimensions,double *candid
     }
     *count=total; return GF_OK;
 }
-static uint64_t random64(uint64_t *state) {
-    uint64_t z=(*state+=UINT64_C(0x9e3779b97f4a7c15));
-    z=(z^(z>>30))*UINT64_C(0xbf58476d1ce4e5b9);
-    z=(z^(z>>27))*UINT64_C(0x94d049bb133111eb);
-    return z^(z>>31);
-}
 gf_status gf_tune_sample(size_t total,size_t selected,uint64_t seed,size_t *output,size_t *workspace) {
-    size_t i;
+    size_t i,n=0; gf_random random;
     if (!total || selected>total || !output || !workspace) return GF_INVALID_ARGUMENT;
     if (total>SIZE_MAX/sizeof(*workspace)) return GF_OVERFLOW;
-    for (i=0;i<total;++i) workspace[i]=i;
-    for (i=0;i<selected;++i) {
-        uint64_t bound=(uint64_t)(total-i),threshold=(uint64_t)(0-bound)%bound,r;
-        size_t j,tmp;
-        do { r=random64(&seed); } while (r<threshold);
-        j=i+(size_t)(r%bound); tmp=workspace[i]; workspace[i]=workspace[j]; workspace[j]=tmp;
+    if (selected==total) { for (i=0;i<total;++i) output[i]=i; return GF_OK; }
+    memset(workspace,0,total*sizeof(*workspace)); gf_random_init(&random,seed);
+    while (n<selected) { /* draw again on repetition, as the reference does */
+        i=(size_t)gf_random_below(&random,total);
+        if (!workspace[i]) { workspace[i]=1; output[n++]=i; }
     }
-    memcpy(output,workspace,selected*sizeof(*output)); return GF_OK;
+    return GF_OK;
 }
 gf_status gf_tune_search(const double *candidates,size_t candidate_count,size_t dimensions,
                           const size_t *assignment,size_t rows,size_t folds,int maximize,

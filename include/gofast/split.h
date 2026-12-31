@@ -8,8 +8,8 @@ extern "C" {
 /* Both functions assign each row a partition number and allocate nothing.
  * classes contains IDs in [0,class_count). Output and row_scratch each hold
  * rows size_t values; class_scratch holds 2*class_count values. All arrays
- * must be distinct. Random assignment is deterministic for the seed within
- * gofast-ml, but does not reproduce Go's random sequence. On failure scratch
+ * must be distinct. The seed starts the stream of gf_random_init; partitions
+ * hold the same rows as in gopher-learn. On failure scratch
  * may change; output is not written until all class IDs have been validated. */
 gf_status gf_stratified_kfold(const size_t *classes, size_t rows, size_t class_count,
                               size_t folds, uint64_t seed, size_t *output, size_t output_count,
@@ -22,7 +22,8 @@ gf_status gf_stratified_split(const size_t *classes, size_t rows, size_t class_c
                               size_t *row_scratch, size_t row_count,
                               size_t *class_scratch, size_t class_scratch_count);
 /* Seeded unstratified assignments; output and scratch each have rows entries
- * and must be distinct. Partition 0 receives the requested split ratio. */
+ * and must be distinct. Partition 0 receives the requested split ratio,
+ * but neither partition of a split is empty. */
 gf_status gf_random_kfold(size_t rows, size_t folds, uint64_t seed,
                            size_t *output, size_t output_count, size_t *scratch, size_t scratch_count);
 gf_status gf_random_split(size_t rows, double ratio, uint64_t seed,

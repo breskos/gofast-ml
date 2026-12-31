@@ -53,7 +53,7 @@ gf_status gf_network_json_read_inference(const char *json, size_t length, gf_net
  * optimizer and random state are not stored in gopher-learn network JSON. */
 gf_status gf_batch_network_json_read(const char *json, size_t length, gf_network_json_storage *storage,
                                       gf_batch_layer *batch_layers, gf_batchnorm *batch_states,
-                                      size_t batch_capacity, uint64_t random_state,
+                                      size_t batch_capacity, uint64_t random_seed,
                                       gf_dense_network *network, gf_batch_network *batch_network,
                                       size_t *label_count);
 gf_status gf_batch_network_json_size(const gf_batch_network *network, const gf_label *labels,

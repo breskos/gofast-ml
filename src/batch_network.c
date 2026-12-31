@@ -76,12 +76,6 @@ static double derivative(gf_activation activation,double y) {
     if (activation==GF_RELU) return y>0?1:0;
     return 1;
 }
-static uint64_t random64(uint64_t *state) {
-    uint64_t z=(*state+=UINT64_C(0x9e3779b97f4a7c15));
-    z=(z^(z>>30))*UINT64_C(0xbf58476d1ce4e5b9);
-    z=(z^(z>>27))*UINT64_C(0x94d049bb133111eb);
-    return z^(z>>31);
-}
 static gf_status activation(double *values,size_t rows,size_t width,gf_activation kind) {
     size_t i,j;
     for (i=0;i<rows;++i) {
@@ -217,11 +211,11 @@ static gf_status train(gf_batch_network *bn,const double *inputs,size_t ni,size_
                         double rate,gf_optimizer *optimizer,gf_dense_batch_loss_gradient callback,void *user,double *loss,
                         double *scratch,size_t ns,size_t *offsets,size_t no,gf_batchnorm_cache *caches,size_t nc) {
     size_t required,need_offsets,need_caches,n,i,j,k,row,po; batch_layout l; gf_status status;
-    double total=0,*gradients,norm=0,gradient_scale; uint64_t random_state; int dropout_used=0;
+    double total=0,*gradients,norm=0,gradient_scale; gf_random random; int dropout_used=0;
     if (!inputs || !callback || !loss || !scratch || !offsets || !caches || !isfinite(rate) || rate<=0) return GF_INVALID_ARGUMENT;
     status=gf_batch_network_workspace(bn,rows,&required,&need_offsets,&need_caches); if (status!=GF_OK) return status;
     n=bn->count;
-    random_state=bn->random_state;
+    random=bn->random;
     if (rows>SIZE_MAX/bn->network->layers[0].inputs || rows*bn->network->layers[0].inputs>SIZE_MAX/sizeof(double)) return GF_OVERFLOW;
     if (ni!=rows*bn->network->layers[0].inputs) return GF_DIMENSION_MISMATCH;
     if (ns<required || no<need_offsets || nc<need_caches) return GF_BUFFER_TOO_SMALL;
@@ -257,8 +251,7 @@ static gf_status train(gf_batch_network *bn,const double *inputs,size_t ni,size_
             size_t count=rows*layer->outputs;
             dropout_used=1;
             for (j=0;j<count;++j) {
-                double random=(double)(random64(&random_state)>>11)*0x1p-53;
-                mask[j]=random>=norm->dropout?keep:0;
+                mask[j]=gf_random_uniform(&random)>=norm->dropout?keep:0;
                 out[j]*=mask[j]; if (!isfinite(out[j])) return GF_OVERFLOW;
             }
         }
@@ -350,7 +343,7 @@ static gf_status train(gf_batch_network *bn,const double *inputs,size_t ni,size_
         status=gf_batchnorm_update(bn->layers[i].state,&caches[i]); if (status!=GF_OK) return status;
     }
     if (optimizer) ++optimizer->step;
-    if (dropout_used) bn->random_state=random_state;
+    if (dropout_used) bn->random=random;
     *loss=total/(double)rows; return GF_OK;
 }
 gf_status gf_batch_network_train(gf_batch_network *network,const double *inputs,size_t input_values,size_t rows,

@@ -3,11 +3,6 @@
 #include <math.h>
 #include <string.h>
 
-static uint64_t fit_random(uint64_t *state) {
-    uint64_t z=(*state+=UINT64_C(0x9e3779b97f4a7c15));
-    z=(z^(z>>30))*UINT64_C(0xbf58476d1ce4e5b9); z=(z^(z>>27))*UINT64_C(0x94d049bb133111eb);
-    return z^(z>>31);
-}
 static gf_status sizes(const gf_dense_network *net,size_t rows,size_t batch,size_t targets,
                        size_t *total,size_t *worker,size_t *params) {
     size_t pred,train,d,o,sum,each; gf_status status;
@@ -65,7 +60,7 @@ gf_status gf_regression_fit(gf_dense_network *net,const gf_regression_loss_confi
                              gf_fit_report *report,double *scratch,size_t ns,size_t *indices,size_t ni) {
     size_t needed,worker,params,pred,train,d,o,batch,i,j,epoch,since=0;
     double *best,*bx,*by,*bw,*out,*gradient,weight_sum=0,best_loss=INFINITY;
-    uint64_t rng; gf_status status; gf_fit_report r; gf_regression_loss_context context;
+    gf_random rng; gf_status status; gf_fit_report r; gf_regression_loss_context context;
     if (!x || !y || !loss_config || !cfg || !optimizer || !report || !scratch || !indices || !rows || !nt ||
         !cfg->epochs || !cfg->batch_size || !isfinite(cfg->learning_rate) || cfg->learning_rate<=0 ||
         !isfinite(cfg->min_delta) || cfg->min_delta<0 || cfg->dropout!=0 ||
@@ -89,15 +84,14 @@ gf_status gf_regression_fit(gf_dense_network *net,const gf_regression_loss_confi
     status=gf_dense_predict(net,x,d,out,o,scratch,worker); if (status!=GF_OK) return status;
     { double l; status=gf_regression_loss_evaluate(loss_config,out,o,y,nt,gradient,o,&l); if (status!=GF_OK) return status; }
     context.loss=*loss_config; context.activation=net->layers[net->count-1].activation;
-    context.targets_per_row=nt; context.weights=weights?bw:NULL; rng=cfg->seed;
+    context.targets_per_row=nt; context.weights=weights?bw:NULL; gf_random_init(&rng,cfg->seed);
     memset(&r,0,sizeof r); r.best_loss=INFINITY; r.stop=GF_FIT_EPOCHS; r.has_validation=vr>0;
     for (epoch=0;epoch<cfg->epochs;++epoch) {
         double rate=cfg->learning_rate,total=0,monitored;
         if (cfg->schedule==GF_RATE_STEP) rate*=pow(cfg->step_factor,(double)(epoch/cfg->step_every));
         else if (cfg->schedule==GF_RATE_COSINE) rate*=.5*(1+cos(3.14159265358979323846*(double)epoch/(double)cfg->epochs));
         if (!isfinite(rate) || rate<=0) return GF_OVERFLOW;
-        for (i=0;i<rows;++i) indices[i]=i;
-        for (i=rows;i>1;--i) { size_t k=(size_t)(fit_random(&rng)%i),v=indices[i-1]; indices[i-1]=indices[k]; indices[k]=v; }
+        gf_random_permutation(&rng,indices,rows);
         for (i=0;i<rows;) {
             size_t take=rows-i<batch?rows-i:batch; double loss;
             if (hooks && hooks->cancelled && hooks->cancelled(hooks->user)) { *report=r; return GF_CANCELLED; }

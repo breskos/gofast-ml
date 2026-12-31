@@ -82,7 +82,7 @@ static gf_status logistic_trial(const double *candidate,size_t dimensions,const 
         if (status!=GF_OK) return status;
         for (j=1;j<c->k;++j) if (c->probabilities[j]>c->probabilities[predicted]) predicted=j;
         if (predicted==c->targets[i]) ++correct;
-        loss-=log(fmax(c->probabilities[c->targets[i]],1e-300)); ++valid;
+        loss-=log(fmax(c->probabilities[c->targets[i]],1e-15)); ++valid;
     }
     *score=c->metric==GF_TUNE_ACCURACY?(double)correct/(double)valid:loss/(double)valid;
     *iterations=report.iterations; return GF_OK;

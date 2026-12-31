@@ -144,7 +144,7 @@ static void export32(void) {
     CHECK(gf_dense_export32_size(&n,labels,2,&size)==GF_OK && size==66);
     CHECK(gf_dense_export32(&n,labels,2,bytes,size-1,&written)==GF_BUFFER_TOO_SMALL);
     CHECK(gf_dense_export32(&n,labels,2,bytes,sizeof bytes,&written)==GF_OK && written==size);
-    f=fopen("tests/dense_export.gln","rb"); CHECK(f!=NULL); got=fread(reference,1,sizeof reference,f);
+    f=fopen("tests/fixtures/dense_export.gln","rb"); CHECK(f!=NULL); got=fread(reference,1,sizeof reference,f);
     CHECK(!ferror(f)); CHECK(fclose(f)==0); CHECK(got==size && !memcmp(bytes,reference,size));
     CHECK(gf_network32_open(&model,bytes,size)==GF_OK && model.labels==2);
     CHECK(gf_dense_export32_size(&n,NULL,1,&size)==GF_INVALID_ARGUMENT);
@@ -281,7 +281,7 @@ static void layer_norm_export(void) {
     gf_dense_network n={layers,2}; gf_label labels[]={{"first",5},{"second",6}};
     unsigned char output[256],reference[256]; size_t size,got; FILE *f;
     CHECK(gf_dense_export32(&n,labels,2,output,sizeof output,&size)==GF_OK);
-    f=fopen("tests/network.gln","rb"); CHECK(f!=NULL); got=fread(reference,1,sizeof reference,f);
+    f=fopen("tests/fixtures/network.gln","rb"); CHECK(f!=NULL); got=fread(reference,1,sizeof reference,f);
     CHECK(!ferror(f)); CHECK(fclose(f)==0); CHECK(got==size && !memcmp(output,reference,size));
 }
 static void layer_norm_stacked_and_fit(void) {
@@ -311,21 +311,27 @@ static void layer_norm_stacked_and_fit(void) {
     CHECK(gf_dense_fit(&n,x,y,2,x,y,2,&config,&opt,&report,work,128,indices,2)==GF_OK);
     for (i=0;i<23;++i) CHECK(fabs(restored[i]-*params[i])<1e-14);
 }
+/* A stream whose first draw keeps (or drops) at a dropout rate of one half. */
+static gf_random stream(int keep) {
+    gf_random r,probe; uint64_t seed=0;
+    do { gf_random_init(&r,seed++); probe=r; } while ((gf_random_uniform(&probe)>=.5)!=keep);
+    return r;
+}
 static void dropout(void) {
-    double w1=1,b1=0,w2=1,b2=0,x=1,y=0,work[32],loss; uint64_t rng=0; gf_optimizer opt;
+    double w1=1,b1=0,w2=1,b2=0,x=1,y=0,work[32],loss; gf_random rng=stream(1),before=rng; gf_optimizer opt;
     gf_dense_layer layers[]={{1,1,&w1,&b1,GF_LINEAR,NULL,NULL},{1,1,&w2,&b2,GF_LINEAR,NULL,NULL}};
     gf_dense_network n={layers,2};
     CHECK(gf_optimizer_init(&opt,GF_OPT_SGD,4,NULL,NULL)==GF_OK);
     CHECK(gf_dense_train_dropout(&n,&x,1,&y,1,1,.1,.5,&rng,&opt,&loss,work,32)==GF_OK);
     CHECK(fabs(loss-2)<1e-14 && fabs(w1-.6)<1e-14 && fabs(b1-(-.4))<1e-14);
-    CHECK(fabs(w2-.6)<1e-14 && fabs(b2-(-.2))<1e-14 && rng!=0);
-    w1=w2=1; b1=b2=0; rng=3;
+    CHECK(fabs(w2-.6)<1e-14 && fabs(b2-(-.2))<1e-14 && memcmp(&rng,&before,sizeof rng));
+    w1=w2=1; b1=b2=0; rng=stream(0);
     CHECK(gf_optimizer_init(&opt,GF_OPT_SGD,4,NULL,NULL)==GF_OK);
     CHECK(gf_dense_train_dropout(&n,&x,1,&y,1,1,.1,.5,&rng,&opt,&loss,work,32)==GF_OK);
     CHECK(loss==0 && w1==1 && w2==1 && b1==0 && b2==0);
-    rng=0; y=DBL_MAX;
+    rng=before; y=DBL_MAX;
     CHECK(gf_dense_train_dropout(&n,&x,1,&y,1,1,.1,.5,&rng,&opt,&loss,work,32)==GF_OVERFLOW);
-    CHECK(rng==0 && w1==1 && w2==1 && opt.step==1);
+    CHECK(!memcmp(&rng,&before,sizeof rng) && w1==1 && w2==1 && opt.step==1);
     y=0;
     CHECK(gf_dense_train_dropout(&n,&x,1,&y,1,1,.1,1,&rng,&opt,&loss,work,32)==GF_INVALID_ARGUMENT);
     CHECK(gf_dense_train_dropout(&n,&x,1,&y,1,1,.1,.5,&rng,&opt,&loss,work,7)==GF_BUFFER_TOO_SMALL);
@@ -341,21 +347,21 @@ static void dropout_norm_gradient(void) {
     double w1[]={.1,.2,-.3,.4,.7,-.5},b1[]={.01,-.02,.08},g[]={1.1,.7,1.3},sh[]={.1,-.2,.3};
     double w2[]={.5,-.6,.8},b2[]={.03},x[]={.7,-.2},y[]={.4},work[64],loss;
     double *params[]={w1,w1+1,w1+2,w1+3,w1+4,w1+5,b1,b1+1,b1+2,g,g+1,g+2,sh,sh+1,sh+2,w2,w2+1,w2+2,b2};
-    double original[19],gradient[19]; size_t i,j; uint64_t rng; gf_optimizer opt;
+    double original[19],gradient[19]; size_t i,j; gf_random rng; gf_optimizer opt;
     gf_dense_layer layers[]={{2,3,w1,b1,GF_TANH,g,sh},{3,1,w2,b2,GF_SIGMOID,NULL,NULL}};
     gf_dense_network n={layers,2};
     for (i=0;i<19;++i) original[i]=*params[i];
     for (i=0;i<19;++i) {
         double high,low;
-        *params[i]=original[i]+1e-6; rng=0; CHECK(gf_optimizer_init(&opt,GF_OPT_SGD,19,NULL,NULL)==GF_OK);
+        *params[i]=original[i]+1e-6; gf_random_init(&rng,0); CHECK(gf_optimizer_init(&opt,GF_OPT_SGD,19,NULL,NULL)==GF_OK);
         CHECK(gf_dense_train_dropout(&n,x,2,y,1,1,.01,.4,&rng,&opt,&high,work,64)==GF_OK);
         for (j=0;j<19;++j) *params[j]=original[j];
-        *params[i]=original[i]-1e-6; rng=0; CHECK(gf_optimizer_init(&opt,GF_OPT_SGD,19,NULL,NULL)==GF_OK);
+        *params[i]=original[i]-1e-6; gf_random_init(&rng,0); CHECK(gf_optimizer_init(&opt,GF_OPT_SGD,19,NULL,NULL)==GF_OK);
         CHECK(gf_dense_train_dropout(&n,x,2,y,1,1,.01,.4,&rng,&opt,&low,work,64)==GF_OK);
         for (j=0;j<19;++j) *params[j]=original[j];
         gradient[i]=(high-low)/2e-6;
     }
-    rng=0; CHECK(gf_optimizer_init(&opt,GF_OPT_SGD,19,NULL,NULL)==GF_OK);
+    gf_random_init(&rng,0); CHECK(gf_optimizer_init(&opt,GF_OPT_SGD,19,NULL,NULL)==GF_OK);
     CHECK(gf_dense_train_dropout(&n,x,2,y,1,1,.01,.4,&rng,&opt,&loss,work,64)==GF_OK);
     for (i=0;i<19;++i) CHECK(fabs((original[i]-*params[i])/.01-gradient[i])<1e-7);
 }

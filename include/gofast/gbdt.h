@@ -167,8 +167,9 @@ typedef struct { size_t node, begin, end, depth; double lower_bound, upper_bound
  * Numeric and categorical features, row/column sampling, learned NaN routing
  * and monotonic constraints for one-output models are supported, along with
  * validation early stopping. By default bins are equal-width; supply a fitted
- * bin_map for global quantile bins. Other training differences remain, so
- * fitted models need not match Go's. Zero config fields select defaults
+ * bin_map for global quantile bins. With a bin_map from
+ * gf_gbdt_quantile_bins_fit and equal settings and seed, training gives the
+ * trees of gopher-learn up to floating-point rounding. Zero config fields select defaults
  * (200 rounds, depth 6, 20 min leaf, 256 bins, rate .1, l2 1, min hessian
  * 1e-3). Targets have rows entries. Sample
  * weights may be NULL; zero is interpreted as one. Model and all storage are
@@ -176,7 +177,7 @@ typedef struct { size_t node, begin, end, depth; double lower_bound, upper_bound
  * use gf_gbdt_train_workspace_categorical for categorical input and supply
  * category_storage with enough codes. A constrained feature cannot be
  * categorical. For column_sample<1 use an extended workspace query below.
- * Sampling is deterministic in C but differs from Go.
+ * Sampling draws from the stream gopher-learn uses for the seed.
  * Validation score storage is scratch and may contain scores for rounds after
  * the best one; the returned model retains only the best round's trees.
  * Model metadata changes only on success,

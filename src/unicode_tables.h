@@ -1,4 +1,4 @@
-/* Generated from Go's unicode package. Unicode 17.0.0 ; see licenses/go-unicode.txt. */
+/* Generated from Go's unicode package. Unicode 17.0.0 ; see licenses/go.txt. */
 static const struct unicode_range unicode_alnum[] = {
 {0x30,0x39},
 {0x41,0x5a},

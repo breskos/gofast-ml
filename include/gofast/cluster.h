@@ -15,8 +15,9 @@ typedef struct {
     int converged;
 } gf_kmeans_report;
 /* Row-major points and centroids. Scratch, point data, outputs and integer
- * workspaces must be distinct. Random streams are reproducible in gofast-ml
- * but differ from gopher-learn. restarts=0 and max_iterations=0 select 10
+ * workspaces must be distinct. The seed starts the stream of gf_random_init,
+ * as rand.NewPCG(seed, seed^0x9e3779b97f4a7c15) does for gopher-learn.
+ * restarts=0 and max_iterations=0 select 10
  * and 300 respectively. Outputs may be modified if fitting fails. */
 gf_status gf_kmeans_workspace(size_t rows, size_t features, size_t clusters,
                                size_t *scratch_doubles, size_t *scratch_indices);

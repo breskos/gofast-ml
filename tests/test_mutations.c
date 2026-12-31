@@ -27,7 +27,7 @@ static void csv_mutations(void) {
     }
 }
 static void network_mutations(void) {
-    uint32_t rng=456; unsigned char original[256],bytes[256]; size_t size,run,i; FILE *f=fopen("tests/network.gln","rb");
+    uint32_t rng=456; unsigned char original[256],bytes[256]; size_t size,run,i; FILE *f=fopen("tests/fixtures/network.gln","rb");
     CHECK(f!=NULL); size=fread(original,1,sizeof original,f); CHECK(!ferror(f)); CHECK(fclose(f)==0 && size>0);
     for (run=0;run<10000;++run) {
         gf_network32 n; size_t length=size; float input[32]={0},output[32],scratch[64];

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "gofast/gbdt.h"
+#include "gofast/random.h"
 #include <math.h>
 #include <string.h>
 
@@ -37,12 +38,6 @@ gf_status gf_gbdt_train_workspace_categorical(size_t rows,size_t features,size_t
                                                size_t *doubles,size_t *indices,size_t *frames) {
     return gf_gbdt_train_workspace_ex(rows,features,256,depth,classes,doubles,indices,frames);
 }
-static uint64_t random64(uint64_t *state) {
-    uint64_t z=(*state+=UINT64_C(0x9e3779b97f4a7c15));
-    z=(z^(z>>30))*UINT64_C(0xbf58476d1ce4e5b9);
-    z=(z^(z>>27))*UINT64_C(0x94d049bb133111eb);
-    return z^(z>>31);
-}
 static void sift(size_t *values,size_t root,size_t n) {
     for (;;) {
         size_t child,tmp;
@@ -53,18 +48,10 @@ static void sift(size_t *values,size_t root,size_t n) {
         tmp=values[root]; values[root]=values[child]; values[child]=tmp; root=child;
     }
 }
-static void sample(size_t *values,size_t population,size_t chosen,uint64_t seed) {
+/* The first chosen entries of a random permutation, in increasing order. */
+static void sample(size_t *values,size_t population,size_t chosen,gf_random *rng) {
     size_t i;
-    if (chosen>population) chosen=population;
-    for (i=0;i<population;++i) values[i]=i;
-    for (i=0;i<chosen;++i) {
-        uint64_t bound=(uint64_t)(population-i),threshold,r;
-        size_t j,tmp;
-        if (!bound) return;
-        threshold=(uint64_t)(0-bound)%bound;
-        do { r=random64(&seed); } while (r<threshold);
-        j=i+(size_t)(r%bound); tmp=values[i]; values[i]=values[j]; values[j]=tmp;
-    }
+    gf_random_permutation(rng,values,population);
     for (i=chosen/2;i>0;--i) sift(values,i-1,chosen);
     for (i=chosen;i>1;--i) { size_t tmp=values[0]; values[0]=values[i-1]; values[i-1]=tmp; sift(values,0,i-1); }
 }
@@ -184,7 +171,7 @@ gf_status gf_gbdt_train(gf_gbdt *model,const double *data,const double *targets,
     size_t best_round=0,patience=0;
     size_t *order,*counts,*feature_order;
     double rate,l2,min_hessian,min_gain,subsample,column_sample,alpha,total=0,target_sum=0,*scores,*probs,*grad,*hess,*hg,*hh;
-    double best_loss=INFINITY; uint64_t rng; const gf_gbdt_validation *validation;
+    double best_loss=INFINITY; gf_random rng; const gf_gbdt_validation *validation;
     gf_status status;
     if (!model || !data || !targets || !d || classes==1 || !config || !base ||
         !trees || !nodes || !scratch || !indices || !frames) return GF_INVALID_ARGUMENT;
@@ -258,7 +245,7 @@ gf_status gf_gbdt_train(gf_gbdt *model,const double *data,const double *targets,
     scores=scratch; probs=classes>2?scores+matrix:NULL;
     grad=scores+matrix+(classes>2?matrix:0); hess=grad+rows; hg=hess+rows; hh=hg+hist_bins;
     order=indices; counts=indices+rows; feature_order=column_sample<1?counts+hist_bins:NULL;
-    rng=config->seed?config->seed:1;
+    gf_random_seed(&rng,config->seed,config->seed^0x9bd7);
     for (i=0;i<rows*d;++i) {
         double x=data[i];
         if (isinf(x)) return GF_INVALID_ARGUMENT;
@@ -307,12 +294,15 @@ gf_status gf_gbdt_train(gf_gbdt *model,const double *data,const double *targets,
     for (iteration=0;iteration<rounds;++iteration) {
         size_t selected_rows=(size_t)round(subsample*(double)rows);
         size_t selected_features=(size_t)round(column_sample*(double)d);
-        uint64_t row_seed=random64(&rng),column_seed=random64(&rng);
+        gf_random row_stream=rng;
         if (!selected_rows) selected_rows=1;
         if (selected_rows>rows) selected_rows=rows;
         if (!selected_features) selected_features=1;
         if (selected_features>d) selected_features=d;
-        if (feature_order) sample(feature_order,d,selected_features,column_seed);
+        /* Every output's tree of a round uses the same rows: draw them here to
+         * advance the stream, and again from its saved state per tree. */
+        if (selected_rows<rows) sample(order,rows,selected_rows,&rng);
+        if (feature_order) sample(feature_order,d,selected_features,&rng);
         if (classes>2) for (i=0;i<rows;++i) {
             double max=scores[i*outputs],sum=0;
             for (c=1;c<outputs;++c) if (scores[i*outputs+c]>max) max=scores[i*outputs+c];
@@ -333,10 +323,13 @@ gf_status gf_gbdt_train(gf_gbdt *model,const double *data,const double *targets,
             } else if (config->loss==GF_GBDT_QUANTILE) {
                 grad[i]=w*(targets[i]>scores[i]?-alpha:1-alpha); hess[i]=w;
             } else { grad[i]=w*(scores[i]-targets[i]); hess[i]=w; }
+            /* gopher-learn stores gradients as float32; rounding alike keeps
+             * the choice between nearly equal splits the same. */
+            grad[i]=(float)grad[i]; hess[i]=(float)hess[i];
             if (!isfinite(grad[i]) || !isfinite(hess[i])) return GF_OVERFLOW;
             order[i]=i;
         }
-        if (selected_rows<rows) sample(order,rows,selected_rows,row_seed);
+        if (selected_rows<rows) { gf_random stream=row_stream; sample(order,rows,selected_rows,&stream); }
         frames[0].node=0; frames[0].begin=0; frames[0].end=selected_rows; frames[0].depth=0;
         frames[0].lower_bound=-INFINITY; frames[0].upper_bound=INFINITY;
         while (stack_size) {
@@ -419,7 +412,7 @@ gf_status gf_gbdt_train(gf_gbdt *model,const double *data,const double *targets,
                     if (isnan(x)) { ++missing; mg+=grad[row]; mh+=hess[row]; }
                     else { if (x<low) low=x; if (x>high) high=x; }
                 }
-                if (!(low<high) || value_bins<2) continue;
+                if (value_bins<2 || (!edges && !(low<high))) continue;
                 memset(hg,0,value_bins*sizeof(*hg)); memset(hh,0,value_bins*sizeof(*hh)); memset(counts,0,value_bins*sizeof(*counts));
                 for (i=frame.begin;i<frame.end;++i) {
                     size_t row=order[i],bin; double x=data[row*d+feature];
