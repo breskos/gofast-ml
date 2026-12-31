@@ -95,7 +95,7 @@ static void reference(void) {
         CHECK_OK(gf_gbdt_cover_workspace(&t.model,&nt,&nn,&nw)); CHECK(nn == count && nw <= 512);
         CHECK_OK(gf_gbdt_copy_with_cover(&t.model,&copy,x,N,NULL,tree_copy,3*ROUNDS,node_copy,NODES,cover,colors,stack,512));
         for (k = 0; k < outputs; ++k) {
-            char name[16]; snprintf(name,sizeof name,"shap%lu",(unsigned long)k); want = fixture_get(&f,join(c->name,name),D+1);
+            char name[32]; snprintf(name,sizeof name,"shap%lu",(unsigned long)k); want = fixture_get(&f,join(c->name,name),D+1);
             CHECK_OK(gf_gbdt_shap_model_workspace(&t.model,k,colors,stack,512,&depth,&np,&nf)); CHECK(depth <= 4 && np <= 64 && nf <= 16);
             CHECK_OK(gf_gbdt_contributions(&t.model,x+(N+1)*D,D,k,&base,phi,D,depth,paths,64,shap,16));
             CHECK_NEAR(base,want[0],1e-8); CHECK_ALL_NEAR(phi,want+1,D,1e-8);
