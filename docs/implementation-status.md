@@ -30,7 +30,7 @@ API exists, without evidence that it behaves like the reference.
 | Time series, intervals | Tested against the definition and for coverage of the interval | Reference tests |
 | Schema, pipeline, raw models of all seven kinds with files | Tested end to end with every kind of column | |
 | JSON persistence | Tested with 47000 damaged documents | |
-| ONNX | Export and import tested by round trips, by files in the form of other converters and with 40000 damaged files; 41 exported models run in ONNX Runtime | |
+| ONNX | Export and import tested by round trips, by files in the form of other converters and with 40000 damaged files; 38 exported models run in ONNX Runtime | |
 | Command line, HTTP server, reports, stream comparison | Tested end to end (`make check-cli`), the server and the searches also with a race detector | |
 
 ## Quality gates
