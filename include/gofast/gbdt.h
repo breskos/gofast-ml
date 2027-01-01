@@ -2,15 +2,17 @@
 #ifndef GOFAST_GBDT_H
 #define GOFAST_GBDT_H
 #include "gofast/gofast.h"
+#include "gofast/parallel.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
 #define GF_TREE_LEAF UINT32_MAX
 typedef struct {
     uint32_t feature, left, right;
-    double threshold, value, gain, cover;
-    size_t category_offset, category_count;
-    int missing_left, categorical;
+    unsigned char missing_left, categorical; /* 0 or 1 */
+    double threshold, value;                 /* prediction reads up to here */
+    double gain, cover;
+    uint32_t category_offset, category_count;
 } gf_tree_node;
 typedef struct {
     const gf_tree_node *nodes;
@@ -118,7 +120,7 @@ typedef struct {
     size_t binned_rows, binned_count;
     size_t features, edge_stride;
 } gf_gbdt_bin_map;
-/* Fit gopher-learn-style global quantile bin edges from evenly sampled rows.
+/* Fit global quantile bin edges from evenly sampled rows.
  * At most 50,000 rows are sampled. edges needs features*(bins-1) doubles,
  * counts needs features entries, scratch needs sample_capacity doubles.
  * Optional has_missing has features entries and speeds up missing routing.
@@ -157,9 +159,16 @@ typedef struct {
     double quantile_alpha; /* zero selects .5 for quantile loss */
     const gf_gbdt_validation *validation;
     const gf_gbdt_bin_map *bin_map; /* NULL keeps equal-width bins */
+    /* Optional: gf_gbdt_histogram_workspace doubles make training several
+     * times faster, by computing one of two children from its parent. Needs a
+     * bin_map with binned and has_missing. Results differ in rounding only. */
+    double *histograms; size_t histogram_count;
+    /* Optional, with histograms: features and rows are shared out among the
+     * threads of the caller. The trees are the same for every number of them. */
+    const gf_parallel *parallel;
 } gf_gbdt_train_config;
-typedef struct { size_t node, begin, end, depth; double lower_bound, upper_bound; } gf_gbdt_train_frame;
-/* A bounded, single-threaded histogram training subset for squared-error or
+typedef struct { size_t node, begin, end, depth, histogram; double lower_bound, upper_bound; } gf_gbdt_train_frame;
+/* Histogram training for squared-error or
  * quantile
  * regression (classes=0) or classification (classes>=2). Classification
  * targets are integer class indices. Multiclass training needs one tree per
@@ -167,9 +176,8 @@ typedef struct { size_t node, begin, end, depth; double lower_bound, upper_bound
  * Numeric and categorical features, row/column sampling, learned NaN routing
  * and monotonic constraints for one-output models are supported, along with
  * validation early stopping. By default bins are equal-width; supply a fitted
- * bin_map for global quantile bins. With a bin_map from
- * gf_gbdt_quantile_bins_fit and equal settings and seed, training gives the
- * trees of gopher-learn up to floating-point rounding. Zero config fields select defaults
+ * bin_map for global quantile bins. Use a bin_map from
+ * gf_gbdt_quantile_bins_fit for the best quality. Zero config fields select defaults
  * (200 rounds, depth 6, 20 min leaf, 256 bins, rate .1, l2 1, min hessian
  * 1e-3). Targets have rows entries. Sample
  * weights may be NULL; zero is interpreted as one. Model and all storage are
@@ -177,7 +185,7 @@ typedef struct { size_t node, begin, end, depth; double lower_bound, upper_bound
  * use gf_gbdt_train_workspace_categorical for categorical input and supply
  * category_storage with enough codes. A constrained feature cannot be
  * categorical. For column_sample<1 use an extended workspace query below.
- * Sampling draws from the stream gopher-learn uses for the seed.
+ * Sampling is reproducible for a seed.
  * Validation score storage is scratch and may contain scores for rounds after
  * the best one; the returned model retains only the best round's trees.
  * Model metadata changes only on success,
@@ -188,6 +196,7 @@ gf_status gf_gbdt_train_workspace_ex(size_t rows, size_t features, size_t bins, 
                                       size_t classes, size_t *doubles, size_t *indices, size_t *frames);
 gf_status gf_gbdt_train_workspace_categorical(size_t rows, size_t features, size_t max_depth,
                                                size_t classes, size_t *doubles, size_t *indices, size_t *frames);
+gf_status gf_gbdt_histogram_workspace(size_t rows, size_t features, size_t max_depth, size_t *doubles);
 gf_status gf_gbdt_train(gf_gbdt *model, const double *data, const double *targets,
                          const double *sample_weights, size_t rows, size_t features,
                          size_t classes, const gf_gbdt_train_config *config,

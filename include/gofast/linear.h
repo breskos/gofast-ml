@@ -6,7 +6,7 @@
 extern "C" {
 #endif
 
-/* Inference for coefficients in original feature units, as in gopher-learn.
+/* Inference for coefficients in original feature units.
  * Arrays are caller-owned, must have the stated sizes, and must not overlap
  * outputs. All coefficients and inputs must be finite. */
 gf_status gf_linear_predict(const double *weights, size_t features, double bias,
@@ -24,7 +24,7 @@ typedef struct { double loss; size_t iterations; int converged; } gf_logistic_re
 /* Softmax regression trained with L-BFGS and standardized features. Zero l2
  * selects 1e-4; a negative l2 disables regularization. Zero tolerance and
  * max_iterations select 1e-6 and 500. Sample weights may be NULL; a zero
- * weight means one, matching gopher-learn. Coefficients are returned in
+ * weight means one. Coefficients are returned in
  * original feature units. Arrays are caller-owned, distinct and sized for
  * rows*features inputs, rows class indices, classes*features weights and
  * classes biases. Outputs may be modified on failure. */
@@ -35,7 +35,7 @@ gf_status gf_logistic_fit(const double *data, const size_t *targets, const doubl
                            gf_logistic_report *report, double *scratch, size_t scratch_count);
 
 /* Ordinary or ridge regression, using population feature standardization and
- * Cholesky normal equations as in gopher-learn. Unweighted samples only.
+ * Cholesky normal equations. Unweighted samples only.
  * Data is row-major, targets has rows values; weights has features values.
  * All storage is caller-owned; none of these arrays may overlap. On failure
  * weights and bias are unchanged, scratch may be overwritten. */

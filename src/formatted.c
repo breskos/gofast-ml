@@ -164,7 +164,9 @@ gf_status gf_detect_number_format(const char *const *values,const size_t *length
         f.decimal='.';
         if (gf_parse_formatted_number(values[i],lengths[i],&f,&x)!=GF_OK) fits_dot=0;
         else {
-            int punct=0; (void)split_number(values[i],lengths[i],&p);
+            int punct=0; gf_number_format plain; (void)split_number(values[i],lengths[i],&p);
+            plain=f; plain.family=GF_UNIT_NONE; plain.unit=values[i]+p.unit_start; plain.unit_length=p.unit_end-p.unit_start; /* as written, before the unit counts */
+            if (gf_parse_formatted_number(values[i],lengths[i],&plain,&x)!=GF_OK) x=0;
             for (j=p.number_start;j<p.number_end;++j) if (values[i][j]=='.' || values[i][j]==',') { punct=1; break; }
             if (!punct && fabs(x)>=1000) large_plain=1;
         }

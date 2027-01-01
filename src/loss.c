@@ -2,13 +2,15 @@
 #include "gofast/loss.h"
 #include <math.h>
 
+static int is_interval(gf_regression_loss_kind kind) { return kind>=GF_LOSS_INTERVAL_SQUARED && kind<=GF_LOSS_INTERVAL_HUBER; }
 static gf_status loss_validate(const gf_regression_loss_config *c,size_t outputs,size_t targets) {
     size_t i;
-    if (!c || !outputs || c->kind<GF_LOSS_SQUARED || c->kind>GF_LOSS_INTERVAL_SQUARED) return GF_INVALID_ARGUMENT;
+    if (!c || !outputs || c->kind<GF_LOSS_SQUARED || c->kind>GF_LOSS_INTERVAL_HUBER) return GF_INVALID_ARGUMENT;
     if (c->kind==GF_LOSS_GAUSSIAN) {
         if (outputs<2 || outputs%2 || targets!=outputs/2) return GF_DIMENSION_MISMATCH;
         if (!isfinite(c->beta) || c->beta<0 || c->beta>1) return GF_INVALID_ARGUMENT;
-    } else if (c->kind==GF_LOSS_INTERVAL_SQUARED) {
+    } else if (is_interval(c->kind)) {
+        if (c->kind==GF_LOSS_INTERVAL_HUBER && (!isfinite(c->delta) || c->delta<0)) return GF_INVALID_ARGUMENT;
         if (outputs!=3 || targets!=1) return GF_DIMENSION_MISMATCH;
         if (!c->levels || c->level_count!=2 || !(c->levels[0]>0 && c->levels[0]<c->levels[1] && c->levels[1]<1))
             return GF_INVALID_ARGUMENT;
@@ -22,6 +24,10 @@ static gf_status loss_validate(const gf_regression_loss_config *c,size_t outputs
         }
     }
     return GF_OK;
+}
+static double huber(double diff,double delta,double *gradient) {
+    double d=delta?delta:1,a=fabs(diff); if (a<=d) { *gradient=diff; return .5*diff*diff; }
+    *gradient=d*((diff>0)-(diff<0)); return d*(a-.5*d);
 }
 static double quantile(double y,double target,double alpha,int midpoint,double *gradient) {
     double diff=target-y;
@@ -45,20 +51,16 @@ gf_status gf_regression_loss_evaluate(const gf_regression_loss_config *c,const d
             gradient[i]=w*diff*inverse;
             gradient[m+i]=y[m+i]==s?w*.5*(1-term):0;
         }
-    } else if (c->kind==GF_LOSS_INTERVAL_SQUARED) {
-        double diff=y[0]-target[0]; gradient[0]=diff; sum=.5*diff*diff;
+    } else if (is_interval(c->kind)) {
+        double diff=y[0]-target[0];
+        if (c->kind==GF_LOSS_INTERVAL_ABSOLUTE) { gradient[0]=(diff>0)-(diff<0); sum=fabs(diff); } else if (c->kind==GF_LOSS_INTERVAL_HUBER) sum=huber(diff,c->delta,&gradient[0]); else { gradient[0]=diff; sum=.5*diff*diff; }
         for (i=0;i<2;++i) sum+=quantile(y[i+1],target[0],c->levels[i],0,&gradient[i+1]);
     } else for (i=0;i<n;++i) {
         double diff=y[i]-target[i],a=fabs(diff);
         switch (c->kind) {
         case GF_LOSS_SQUARED: gradient[i]=diff; sum+=.5*diff*diff; break;
         case GF_LOSS_ABSOLUTE: gradient[i]=(diff>0)-(diff<0); sum+=a; break;
-        case GF_LOSS_HUBER: {
-            double d=c->delta?c->delta:1;
-            if (a<=d) { gradient[i]=diff; sum+=.5*diff*diff; }
-            else { gradient[i]=d*((diff>0)-(diff<0)); sum+=d*(a-.5*d); }
-            break;
-        }
+        case GF_LOSS_HUBER: sum+=huber(diff,c->delta,&gradient[i]); break;
         case GF_LOSS_QUANTILE: {
             double q=c->level_count?c->levels[c->level_count==1?0:i]:.5;
             sum+=quantile(y[i],target[i],q,1,&gradient[i]); break;

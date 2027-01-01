@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-/* Complete seeded training runs against the Go reference. */
+/* Complete seeded training runs against reference data. */
 #include "support.h"
 #include "gofast/batch_network.h"
 #include "gofast/loss.h"
@@ -46,15 +46,15 @@ static void runs(const fixture *f) {
     static const double levels[] = {.2,.9};
     static const gf_regression_loss_config huber = {GF_LOSS_HUBER,.5,0,NULL,0}, quantile = {GF_LOSS_QUANTILE,0,0,levels,2}, gaussian = {GF_LOSS_GAUSSIAN,0,.5,NULL,0};
     static const run cases[] = { /* config: epochs, batch, patience, step_every, rate, min_delta, factor, schedule, seed, dropout */
-        {"adam","y_regression",2,GF_TANH,GF_LINEAR,0,0,0,GF_OPT_ADAM,0,0,{6,8,0,0,.02,0,0,GF_RATE_CONSTANT,11,0},NULL,2},
-        {"momentum","y_classes",3,GF_RELU,GF_SOFTMAX,0,0,0,GF_OPT_MOMENTUM,.01,0,{6,7,0,0,.05,0,0,GF_RATE_CONSTANT,11,0},NULL,3},
-        {"sgd","y_classes",3,GF_SIGMOID,GF_SIGMOID,0,1,0,GF_OPT_SGD,0,.05,{6,10,0,2,.5,0,.5,GF_RATE_STEP,11,0},NULL,3},
-        {"layer_norm","y_classes",3,GF_TANH,GF_SOFTMAX,1,0,1,GF_OPT_ADAM,0,0,{40,8,3,0,.1,0,0,GF_RATE_COSINE,11,0},NULL,3},
-        {"dropout","y_regression",2,GF_RELU,GF_LINEAR,0,0,0,GF_OPT_ADAM,0,0,{5,9,0,0,.02,0,0,GF_RATE_CONSTANT,11,.3},NULL,2},
-        {"dropout_norm","y_classes",3,GF_TANH,GF_SOFTMAX,1,1,1,GF_OPT_ADAM,0,0,{5,16,0,0,.02,.001,0,GF_RATE_CONSTANT,11,.5},NULL,3},
-        {"huber","y_regression",2,GF_TANH,GF_LINEAR,0,1,1,GF_OPT_ADAM,0,0,{6,8,0,0,.02,0,0,GF_RATE_CONSTANT,11,0},&huber,2},
-        {"quantile","y_regression",2,GF_TANH,GF_LINEAR,1,0,0,GF_OPT_ADAM,0,0,{6,8,0,0,.02,0,0,GF_RATE_CONSTANT,11,0},&quantile,2},
-        {"gaussian","y_single",2,GF_TANH,GF_LINEAR,0,0,1,GF_OPT_ADAM,0,0,{6,8,0,0,.02,0,0,GF_RATE_CONSTANT,11,0},&gaussian,1}};
+        {"adam","y_regression",2,GF_TANH,GF_LINEAR,0,0,0,GF_OPT_ADAM,0,0,{6,8,0,0,.02,0,0,GF_RATE_CONSTANT,11,0,NULL},NULL,2},
+        {"momentum","y_classes",3,GF_RELU,GF_SOFTMAX,0,0,0,GF_OPT_MOMENTUM,.01,0,{6,7,0,0,.05,0,0,GF_RATE_CONSTANT,11,0,NULL},NULL,3},
+        {"sgd","y_classes",3,GF_SIGMOID,GF_SIGMOID,0,1,0,GF_OPT_SGD,0,.05,{6,10,0,2,.5,0,.5,GF_RATE_STEP,11,0,NULL},NULL,3},
+        {"layer_norm","y_classes",3,GF_TANH,GF_SOFTMAX,1,0,1,GF_OPT_ADAM,0,0,{40,8,3,0,.1,0,0,GF_RATE_COSINE,11,0,NULL},NULL,3},
+        {"dropout","y_regression",2,GF_RELU,GF_LINEAR,0,0,0,GF_OPT_ADAM,0,0,{5,9,0,0,.02,0,0,GF_RATE_CONSTANT,11,.3,NULL},NULL,2},
+        {"dropout_norm","y_classes",3,GF_TANH,GF_SOFTMAX,1,1,1,GF_OPT_ADAM,0,0,{5,16,0,0,.02,.001,0,GF_RATE_CONSTANT,11,.5,NULL},NULL,3},
+        {"huber","y_regression",2,GF_TANH,GF_LINEAR,0,1,1,GF_OPT_ADAM,0,0,{6,8,0,0,.02,0,0,GF_RATE_CONSTANT,11,0,NULL},&huber,2},
+        {"quantile","y_regression",2,GF_TANH,GF_LINEAR,1,0,0,GF_OPT_ADAM,0,0,{6,8,0,0,.02,0,0,GF_RATE_CONSTANT,11,0,NULL},&quantile,2},
+        {"gaussian","y_single",2,GF_TANH,GF_LINEAR,0,0,1,GF_OPT_ADAM,0,0,{6,8,0,0,.02,0,0,GF_RATE_CONSTANT,11,0,NULL},&gaussian,1}};
     double *x = fixture_get(f,"x",150), *w = fixture_get(f,"weights",50); size_t i;
     for (i = 0; i < sizeof cases/sizeof *cases; ++i) {
         const run *c = cases+i; network n; gf_optimizer opt; double first[128], second[128], batch_weights[16], y[3]; gf_fit_report report; curve state; gf_fit_hooks hooks;
@@ -119,8 +119,27 @@ static void batch_runs(const fixture *f) {
         }
     }
 }
+typedef struct { const double *want; size_t epoch; } losses;
+static int batch_epoch(const gf_fit_report *r, void *user) { losses *l = (losses *)user; CHECK_NEAR(r->last_train_loss,l->want[2*l->epoch],1e-8); CHECK_NEAR(r->last_validation_loss,l->want[2*l->epoch+1],1e-8); ++l->epoch; return 1; }
+static void batch_fits(const fixture *f) {
+    static const gf_regression_loss_config huber = {GF_LOSS_HUBER,.5,0,NULL,0}; double *x = fixture_get(f,"x",150), *w = fixture_get(f,"weights",50); int c;
+    for (c = 0; c < 2; ++c) {
+        const char *name = c ? "batch_fit_huber" : "batch_fit"; size_t k = c ? 2 : 3, j, np; double *t = fixture_get(f,c ? "y_regression" : "y_classes",50*k), *want, *stats;
+        gf_batchnorm_config bn[2] = {{.8,0,0,0,0},{.9,0,2,1,5}}; gf_fit_config cfg[2] = {{30,13,3,0,.05,0,0,GF_RATE_CONSTANT,12,0,NULL},{6,8,0,0,.03,0,0,GF_RATE_COSINE,12,0,NULL}};
+        network n; gf_batchnorm norms[3]; gf_batch_layer layers[3]; gf_batch_network net; gf_optimizer opt; double gains[3][5], shifts[3][5], means[3][5], vars[3][5], first[128], second[128]; size_t offsets[16]; gf_batchnorm_cache caches[3]; gf_batch_fit_sizes sizes; gf_batch_fit_workspace ws; gf_fit_report report; losses state; gf_fit_hooks hooks;
+        build(&n,k,GF_TANH,c ? GF_LINEAR : GF_SOFTMAX,0); CHECK_OK(gf_dense_initialize(&n.net,GF_INIT_AUTO,8));
+        for (j = 0; j < 3; ++j) { CHECK_OK(gf_batchnorm_init(norms+j,c ? n.layers[j].inputs : n.layers[j].outputs,&bn[c],gains[j],shifts[j],means[j],vars[j])); layers[j].state = c || j < 2 ? norms+j : NULL; layers[j].normalize_inputs = c; layers[j].dropout = !c && j < 2 ? .2 : 0; }
+        net.network = &n.net; net.layers = layers; net.count = 3; CHECK_OK(gf_batch_network_parameter_count(&net,&np)); CHECK_OK(gf_optimizer_init(&opt,GF_OPT_ADAM,np,first,second));
+        CHECK_OK(gf_batch_network_fit_sizes(&net,ROWS,cfg[c].batch_size,k,&sizes)); CHECK(sizes.doubles <= WORK && sizes.offsets <= 16 && sizes.caches <= 3);
+        ws.doubles = work; ws.double_count = WORK; ws.indices = order; ws.index_count = 64; ws.offsets = offsets; ws.offset_count = 16; ws.caches = caches; ws.cache_count = 3;
+        state.want = fixture_get(f,join(name,"loss"),SIZE_MAX); state.epoch = 0; hooks.on_epoch = batch_epoch; hooks.cancelled = NULL; hooks.user = &state;
+        CHECK_OK(gf_batch_network_fit(&net,c ? &huber : NULL,x,t,c ? NULL : w,ROWS,k,x+3*ROWS,t+k*ROWS,c ? NULL : w+ROWS,10,&cfg[c],&opt,&hooks,&report,&ws));
+        CHECK(2*report.epochs_completed == fixture_count(f,join(name,"loss"))); want = fixture_get(f,join(name,"params"),np); stats = fixture_get(f,join(name,"statistics"),SIZE_MAX);
+        for (j = 0; j < 3; ++j) { size_t d = norms[j].dimensions, m = n.layers[j].inputs*n.layers[j].outputs; CHECK_ALL_NEAR(n.layers[j].weights,want,m,1e-7); want += m; CHECK_ALL_NEAR(n.layers[j].biases,want,n.layers[j].outputs,1e-7); want += n.layers[j].outputs; if (layers[j].state) { CHECK_ALL_NEAR(gains[j],want,d,1e-7); want += 2*d; CHECK_ALL_NEAR(means[j],stats,d,1e-7); stats += d; CHECK_ALL_NEAR(vars[j],stats,d,1e-7); stats += d; } }
+    }
+}
 int main(void) {
     fixture f = fixture_open("tests/fixtures/networks.txt");
-    initializers(&f); runs(&f); batch_runs(&f); fixture_close(&f);
+    initializers(&f); runs(&f); batch_runs(&f); batch_fits(&f); fixture_close(&f);
     puts("training run tests passed"); return 0;
 }

@@ -18,8 +18,8 @@ typedef struct {
     double *low, *high, *work_low, *work_high, *splits, *scores, *windows[2];
     uint32_t *dimensions_by_node, *mass;
 } gf_hst;
-/* Fixed-memory half-space trees. Zero config fields use the Go defaults;
- * equal seeds and records give the trees and scores of gopher-learn. Buffers must remain
+/* Fixed-memory half-space trees. Zero config fields select the defaults;
+ * equal seeds and records give equal trees and scores. Buffers must remain
  * distinct and alive, and detector fields must not be modified by callers.
  * No allocation or internal locking. score returns GF_END until one full
  * window has been learned. Learning failures can leave state modified. */
@@ -32,6 +32,9 @@ gf_status gf_hst_init(gf_hst *detector, size_t dimensions, const gf_hst_config *
 gf_status gf_hst_learn(gf_hst *detector, const double *input, size_t input_count);
 gf_status gf_hst_score(const gf_hst *detector, const double *input, size_t input_count,
                         double *score);
+/* For readers of saved detectors: draws the trees again for the range in low
+ * and high and the number of builds, with the reference window in windows[0]. */
+gf_status gf_hst_restore(gf_hst *detector, uint64_t builds);
 gf_status gf_hst_threshold(const gf_hst *detector, double *threshold);
 #ifdef __cplusplus
 }

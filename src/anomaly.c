@@ -60,17 +60,10 @@ static gf_status node(gf_hst *d,size_t base,size_t i,gf_random *rng) {
     old=d->work_low[q]; d->work_low[q]=mid;
     status=node(d,base,2*i+2,rng); d->work_low[q]=old; return status;
 }
-static gf_status build(gf_hst *d) {
-    size_t i,q,t,from=d->ready?d->config.window/2:0;
-    double *current=d->windows[d->current_window]; gf_random rng;
-    for (q=0;q<d->dimensions;++q) { d->low[q]=INFINITY; d->high[q]=-INFINITY; }
-    for (i=from;i<d->config.window;++i) for (q=0;q<d->dimensions;++q) {
-        double v=current[i*d->dimensions+q];
-        if (v<d->low[q]) d->low[q]=v;
-        if (v>d->high[q]) d->high[q]=v;
-    }
-    if (d->builds==UINT64_MAX) return GF_OVERFLOW;
-    ++d->builds; gf_random_seed(&rng,d->config.seed,d->builds);
+/* Draws the half-spaces for the range low to high, from the seed and the
+ * number of the build. */
+static gf_status grow(gf_hst *d) {
+    size_t q,t; gf_random rng; gf_random_seed(&rng,d->config.seed,d->builds);
     for (t=0;t<d->config.trees;++t) {
         gf_status status;
         for (q=0;q<d->dimensions;++q) {
@@ -84,6 +77,18 @@ static gf_status build(gf_hst *d) {
         status=node(d,t*d->internal,0,&rng); if (status!=GF_OK) return status;
     }
     return GF_OK;
+}
+static gf_status build(gf_hst *d) {
+    size_t i,q,from=d->ready?d->config.window/2:0;
+    double *current=d->windows[d->current_window];
+    for (q=0;q<d->dimensions;++q) { d->low[q]=INFINITY; d->high[q]=-INFINITY; }
+    for (i=from;i<d->config.window;++i) for (q=0;q<d->dimensions;++q) {
+        double v=current[i*d->dimensions+q];
+        if (v<d->low[q]) d->low[q]=v;
+        if (v>d->high[q]) d->high[q]=v;
+    }
+    if (d->builds==UINT64_MAX) return GF_OVERFLOW;
+    ++d->builds; return grow(d);
 }
 static int outside(const gf_hst *d) {
     size_t i,q,far=0; const double *current=d->windows[d->current_window];
@@ -165,4 +170,10 @@ gf_status gf_hst_threshold(const gf_hst *d,double *threshold) {
     if (!d || !threshold || !isfinite(d->config.share) || d->config.share<=0 || d->config.share>=.5)
         return GF_INVALID_ARGUMENT;
     *threshold=1-d->config.share; return GF_OK;
+}
+gf_status gf_hst_restore(gf_hst *d,uint64_t builds) {
+    gf_status status;
+    if (!d || !d->dimensions || !d->windows[0] || !builds) return GF_INVALID_ARGUMENT;
+    d->builds=builds; status=grow(d); if (status!=GF_OK) return status;
+    count(d,0); d->current_window=1; d->current_count=0; d->ready=1; return GF_OK;
 }

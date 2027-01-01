@@ -37,7 +37,7 @@ gf_status gf_confusion_class(const gf_confusion *matrix, size_t class_index,
 gf_status gf_confusion_summary(const gf_confusion *matrix, gf_class_summary *summary);
 
 /* Streaming, unweighted regression metrics. Initialize to all-zero before use.
- * R2 is zero when actual values have zero variance, as in gopher-learn. */
+ * R2 is zero when actual values have zero variance. */
 typedef struct {
     uint64_t count;
     double mean_actual, m2_actual, sum_abs_error, sum_sq_error;
@@ -51,7 +51,7 @@ typedef struct { double score; int positive; } gf_score_item;
 typedef struct { double log_loss, brier, auc; } gf_score_metrics;
 /* Row-major class scores, actual class indices, and one-vs-rest AUC for
  * class_index. Nonnegative scores are normalized per row; an all-zero row is
- * uniform, matching gopher-learn. Requires rows scratch items; arrays and
+ * uniform. Requires rows scratch items; arrays and
  * outputs must not overlap. Scores must be finite. AUC is 0 when either
  * class group is absent; all metrics are 0 for an empty dataset. */
 gf_status gf_score_evaluate(const double *scores, size_t score_count,

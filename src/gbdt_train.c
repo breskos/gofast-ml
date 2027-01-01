@@ -162,6 +162,113 @@ static size_t quantile_bin(double value,const double *edges,size_t count) {
     while (lo<hi) { size_t mid=lo+(hi-lo)/2; if (edges[mid]<value) lo=mid+1; else hi=mid; }
     return lo;
 }
+/* ---- work shared out among threads ---- */
+#define MAX_TASKS 64
+#define WORTHWHILE 40000 /* steps of about a nanosecond that pay for waking a thread */
+typedef struct { const gf_parallel *parallel; size_t tasks, count; } share;
+static share shared_out(const gf_parallel *p,size_t count,size_t steps_each) {
+    share s; size_t workers=gf_parallel_workers(p),most; s.parallel=p; s.count=count; s.tasks=1;
+    if (workers<2 || !count) return s;
+    most=steps_each>=WORTHWHILE?count:(size_t)((double)count*(double)steps_each/WORTHWHILE);
+    s.tasks=most<2*workers?most:2*workers; if (s.tasks>MAX_TASKS) s.tasks=MAX_TASKS;
+    if (s.tasks>count) s.tasks=count;
+    if (!s.tasks) s.tasks=1;
+    return s;
+}
+static size_t part(const share *s,size_t task) { return s->count/s->tasks*task+(task<s->count%s->tasks?task:s->count%s->tasks); }
+#define BUCKETS ((size_t)256*3) /* gradient, hessian and count per bin; 255 is missing */
+#define SCAN ((size_t)256*4) /* sums and gains of one feature */
+gf_status gf_gbdt_histogram_workspace(size_t rows,size_t d,size_t depth,size_t *doubles) {
+    if (!rows || !d || !doubles) return GF_INVALID_ARGUMENT;
+    if (!depth) depth=6;
+    if (depth>30) return GF_INVALID_ARGUMENT;
+    if (d>SIZE_MAX/sizeof(double)/2/BUCKETS/(depth+2) || rows>SIZE_MAX/sizeof(double)/4-SCAN) return GF_OVERFLOW;
+    *doubles=d*BUCKETS*(depth+2)+rows+SCAN; return GF_OK;
+}
+typedef struct { share s; double *hist; const uint8_t *binned; size_t rows; const size_t *selected,*order; size_t n; const float *near; } histogram_job;
+static void histogram_task(void *context,size_t task,size_t worker) {
+    const histogram_job *w=(const histogram_job *)context; size_t i,j,n=w->n,end=part(&w->s,task+1); (void)worker;
+    for (j=part(&w->s,task);j<end;++j) {
+        size_t feature=w->selected?w->selected[j]:j; const uint8_t *column=w->binned+feature*w->rows; double *h=w->hist+feature*BUCKETS;
+        memset(h,0,BUCKETS*sizeof(*h));
+        for (i=0;i<n;++i) { double *b=h+3*(size_t)column[w->order[i]]; b[0]+=w->near[2*i]; b[1]+=w->near[2*i+1]; b[2]+=1; }
+    }
+}
+/* Gradients in the order of the rows, so that features read them in line. */
+typedef struct { share s; float *near; const size_t *order; const double *grad,*hess; } near_job;
+static void near_task(void *context,size_t task,size_t worker) { const near_job *w=(const near_job *)context; size_t i,end=part(&w->s,task+1); (void)worker; for (i=part(&w->s,task);i<end;++i) { w->near[2*i]=(float)w->grad[w->order[i]]; w->near[2*i+1]=(float)w->hess[w->order[i]]; } }
+static void build_histogram(const gf_parallel *parallel,double *hist,const uint8_t *binned,size_t rows,const size_t *selected,size_t count,
+                            const size_t *order,size_t n,const double *grad,const double *hess,float *near) {
+    histogram_job w; /* gradients are rounded to float already */
+    { near_job c; c.s=shared_out(parallel,n,2); c.near=near; c.order=order; c.grad=grad; c.hess=hess; gf_parallel_run(parallel,c.s.tasks,near_task,&c); }
+    w.s=shared_out(parallel,count,n); w.hist=hist; w.binned=binned; w.rows=rows; w.selected=selected; w.order=order; w.n=n; w.near=near;
+    gf_parallel_run(parallel,w.s.tasks,histogram_task,&w);
+}
+/* The best split of numeric features without constraints, from histograms. */
+typedef struct { double gain; size_t feature,bin; int found,missing,overflow; } split;
+typedef struct {
+    share s; const double *hist; const gf_gbdt_bin_map *map; const unsigned char *categorical; const size_t *selected;
+    double g,h,l2,parent,min_gain,min_hessian; size_t n,min_leaf; double *room; split *best;
+} scan_job;
+static void scan_feature(const scan_job *w,size_t feature,double *room,split *best) {
+    const double *t=w->hist+feature*BUCKETS; size_t b,side,last=w->map->counts[feature]; /* splits are after bins 0 to last-1 */
+    int gaps=w->map->has_missing[feature] && t[767]>0; double *left_g=room,*left_h=room+256,lg=0,lh=0;
+    for (b=0;b<last;++b) { lg+=t[3*b]; lh+=t[3*b+1]; left_g[b]=lg; left_h[b]=lh; }
+    for (side=0;side<=(size_t)gaps;++side) { /* plain loops, which compilers turn into vector instructions */
+        double mg=side?t[765]:0,mh=side?t[766]:0,g=w->g,h=w->h,l2=w->l2,parent=w->parent,*gains=room+512+side*256;
+        if (side) for (b=0;b<last;++b) { double gl=left_g[b]+mg,hl=left_h[b]+mh,gr=g-gl,hr=h-hl; gains[b]=gl*gl/(hl+l2)+gr*gr/(hr+l2)-parent; }
+        else for (b=0;b<last;++b) { double gl=left_g[b],hl=left_h[b],gr=g-gl,hr=h-hl; gains[b]=gl*gl/(hl+l2)+gr*gr/(hr+l2)-parent; }
+    }
+    for (b=0;b<last;++b) for (side=0;side<=(size_t)gaps;++side) {
+        double gain=room[512+side*256+b],limit=best->gain>w->min_gain?best->gain:w->min_gain,hl; size_t left=0,nl,k;
+        if (gain<=limit) continue; /* but not for numbers that overflow */
+        for (k=0;k<=b;++k) left+=(size_t)t[3*k+2];
+        nl=left+(side?(size_t)t[767]:0); hl=left_h[b]+(side?t[766]:0);
+        if (nl<w->min_leaf || w->n-nl<w->min_leaf || hl<w->min_hessian || w->h-hl<w->min_hessian) continue;
+        if (!isfinite(gain)) { best->overflow=1; return; }
+        best->found=1; best->gain=gain; best->feature=feature; best->bin=b; best->missing=gaps?(int)side:left>=w->n-left && w->map->has_missing[feature];
+    }
+}
+static void scan_range(const scan_job *w,size_t task,double *room) {
+    size_t j,end=part(&w->s,task+1); split *best=&w->best[task]; memset(best,0,sizeof *best);
+    for (j=part(&w->s,task);j<end && !best->overflow;++j) { size_t feature=w->selected?w->selected[j]:j; if (!w->categorical || !w->categorical[feature]) scan_feature(w,feature,room,best); }
+}
+static void scan_task(void *context,size_t task,size_t worker) { const scan_job *w=(const scan_job *)context; (void)worker; if (w->s.tasks==1) scan_range(w,task,w->room); else { double room[SCAN]; scan_range(w,task,room); } }
+/* Turns a parent into its other child; empty bins become exact zeros. */
+static void subtract_histogram(double *parent,const double *child,const size_t *selected,size_t count) {
+    size_t i,j;
+    for (j=0;j<count;++j) {
+        size_t at=(selected?selected[j]:j)*BUCKETS;
+        for (i=at;i<at+BUCKETS;i+=3) {
+            parent[i+2]-=child[i+2];
+            if (parent[i+2]>0) { parent[i]-=child[i]; parent[i+1]-=child[i+1]; } else parent[i]=parent[i+1]=0;
+        }
+    }
+}
+typedef struct { share s; const gf_tree_node *nodes; const int32_t *categories; const double *data; double *scores; size_t d,outputs; unsigned char failed[MAX_TASKS]; } score_job;
+static void score_task(void *context,size_t task,size_t worker) {
+    score_job *w=(score_job *)context; size_t i,end=part(&w->s,task+1); (void)worker; w->failed[task]=0;
+    for (i=part(&w->s,task);i<end;++i) { double *to=&w->scores[i*w->outputs]; *to+=tree_value(w->nodes,w->categories,w->data+i*w->d); if (!isfinite(*to)) { w->failed[task]=1; return; } }
+}
+typedef struct { share s; const double *weights,*targets,*probs,*scores; double *grad,*hess,alpha; size_t classes,outputs,c; int quantile; unsigned char failed[MAX_TASKS]; } gradient_job;
+static void gradient_task(void *context,size_t task,size_t worker) {
+    gradient_job *t=(gradient_job *)context; size_t i,end=part(&t->s,task+1); (void)worker; t->failed[task]=0;
+    for (i=part(&t->s,task);i<end;++i) {
+        double w=t->weights?t->weights[i]:1,grad,hess; if (w==0) w=1;
+        if (t->classes>2) { double p=t->probs[i*t->outputs+t->c]; grad=w*(p-(t->targets[i]==(double)t->c?1:0)); hess=w*fmax(p*(1-p),1e-16); }
+        else if (t->classes==2) { double p=sigmoid(t->scores[i]); grad=w*(p-t->targets[i]); hess=w*fmax(p*(1-p),1e-16); }
+        else if (t->quantile) { grad=w*(t->targets[i]>t->scores[i]?-t->alpha:1-t->alpha); hess=w; }
+        else { grad=w*(t->scores[i]-t->targets[i]); hess=w; }
+        /* Single precision keeps the choice between nearly equal splits the same. */
+        t->grad[i]=(float)grad; t->hess[i]=(float)hess; if (!isfinite(t->grad[i]) || !isfinite(t->hess[i])) { t->failed[task]=1; return; }
+    }
+}
+/* Adds a tree to one output of the scores of all rows. */
+static gf_status add_tree(const gf_parallel *parallel,const gf_tree *tree,const double *data,size_t rows,size_t d,double *scores,size_t outputs) {
+    score_job w; size_t i; w.s=shared_out(parallel,rows,20); w.nodes=tree->nodes; w.categories=tree->categories; w.data=data; w.scores=scores; w.d=d; w.outputs=outputs;
+    gf_parallel_run(parallel,w.s.tasks,score_task,&w); for (i=0;i<w.s.tasks;++i) if (w.failed[i]) return GF_OVERFLOW;
+    return GF_OK;
+}
 gf_status gf_gbdt_train(gf_gbdt *model,const double *data,const double *targets,
                          const double *weights,size_t rows,size_t d,size_t classes,
                          const gf_gbdt_train_config *config,double *base,gf_tree *trees,size_t tree_capacity,
@@ -169,7 +276,7 @@ gf_status gf_gbdt_train(gf_gbdt *model,const double *data,const double *targets,
                          size_t *indices,size_t index_count,gf_gbdt_train_frame *frames,size_t frame_count) {
     size_t bins,hist_bins,depth,min_leaf,rounds,need,ineed,fneed,i,j,iteration,c,outputs,matrix,used=0,category_used=0;
     size_t best_round=0,patience=0;
-    size_t *order,*counts,*feature_order;
+    size_t *order,*counts,*feature_order,slots[32],slot_count=0; double *hist=NULL; float *near=NULL; double *room=NULL; gradient_job gradients; const gf_parallel *parallel=config?config->parallel:NULL;
     double rate,l2,min_hessian,min_gain,subsample,column_sample,alpha,total=0,target_sum=0,*scores,*probs,*grad,*hess,*hg,*hh;
     double best_loss=INFINITY; gf_random rng; const gf_gbdt_validation *validation;
     gf_status status;
@@ -221,6 +328,12 @@ gf_status gf_gbdt_train(gf_gbdt *model,const double *data,const double *targets,
             for (k=0;k<n;++k) if (!isfinite(e[k]) || (k && e[k]<e[k-1])) return GF_INVALID_ARGUMENT;
         }
     }
+    if (config->histograms) {
+        size_t wanted; status=gf_gbdt_histogram_workspace(rows,d,depth,&wanted); if (status!=GF_OK) return status;
+        if (!config->bin_map || !config->bin_map->binned || !config->bin_map->has_missing) return GF_INVALID_ARGUMENT;
+        if (config->histogram_count<wanted) return GF_BUFFER_TOO_SMALL;
+        hist=config->histograms; near=(float *)(void *)(hist+wanted-rows-SCAN); room=hist+wanted-SCAN;
+    }
     if (rows>SIZE_MAX/d || rows*d>SIZE_MAX/sizeof(double) || node_capacity>SIZE_MAX/sizeof(*nodes) ||
         tree_capacity>SIZE_MAX/sizeof(*trees)) return GF_OVERFLOW;
     if (rounds>SIZE_MAX/outputs) return GF_OVERFLOW;
@@ -246,6 +359,7 @@ gf_status gf_gbdt_train(gf_gbdt *model,const double *data,const double *targets,
     grad=scores+matrix+(classes>2?matrix:0); hess=grad+rows; hg=hess+rows; hh=hg+hist_bins;
     order=indices; counts=indices+rows; feature_order=column_sample<1?counts+hist_bins:NULL;
     gf_random_seed(&rng,config->seed,config->seed^0x9bd7);
+    memset(&gradients,0,sizeof gradients); gradients.s=shared_out(parallel,rows,classes==2?8:3); gradients.weights=weights; gradients.targets=targets; gradients.probs=probs; gradients.scores=scores; gradients.grad=grad; gradients.hess=hess; gradients.alpha=alpha; gradients.classes=classes; gradients.outputs=outputs; gradients.quantile=config->loss==GF_GBDT_QUANTILE;
     for (i=0;i<rows*d;++i) {
         double x=data[i];
         if (isinf(x)) return GF_INVALID_ARGUMENT;
@@ -261,7 +375,7 @@ gf_status gf_gbdt_train(gf_gbdt *model,const double *data,const double *targets,
                 if (isnan(x)) { if (code!=255) return GF_INVALID_ARGUMENT; missing=1; }
                 else if (config->categorical && config->categorical[i]) {
                     if (code!=(uint8_t)x) return GF_INVALID_ARGUMENT;
-                } else if (code!=quantile_bin(x,edges,n)) return GF_INVALID_ARGUMENT;
+                } else if (code>n || (code && !(edges[code-1]<x)) || (code<n && edges[code]<x)) return GF_INVALID_ARGUMENT;
             }
             if ((missing && !(config->categorical && config->categorical[i]) && n>254) ||
                 (map->has_missing && map->has_missing[i]!=(unsigned char)missing)) return GF_INVALID_ARGUMENT;
@@ -313,51 +427,61 @@ gf_status gf_gbdt_train(gf_gbdt *model,const double *data,const double *targets,
         size_t tree_start=used,category_start=category_used,local_count=1,stack_size=1;
         if (used==node_capacity) return GF_BUFFER_TOO_SMALL;
         leaf(nodes+used++,0);
+        gradients.c=c; gf_parallel_run(parallel,gradients.s.tasks,gradient_task,&gradients);
+        for (i=0;i<gradients.s.tasks;++i) if (gradients.failed[i]) return GF_OVERFLOW;
         for (i=0;i<rows;++i) {
-            double w=weights?weights[i]:1;
-            if (w==0) w=1;
-            if (classes>2) {
-                double p=probs[i*outputs+c]; grad[i]=w*(p-(targets[i]==(double)c?1:0)); hess[i]=w*fmax(p*(1-p),1e-16);
-            } else if (classes==2) {
-                double p=sigmoid(scores[i]); grad[i]=w*(p-targets[i]); hess[i]=w*fmax(p*(1-p),1e-16);
-            } else if (config->loss==GF_GBDT_QUANTILE) {
-                grad[i]=w*(targets[i]>scores[i]?-alpha:1-alpha); hess[i]=w;
-            } else { grad[i]=w*(scores[i]-targets[i]); hess[i]=w; }
-            /* gopher-learn stores gradients as float32; rounding alike keeps
-             * the choice between nearly equal splits the same. */
-            grad[i]=(float)grad[i]; hess[i]=(float)hess[i];
-            if (!isfinite(grad[i]) || !isfinite(hess[i])) return GF_OVERFLOW;
             order[i]=i;
         }
         if (selected_rows<rows) { gf_random stream=row_stream; sample(order,rows,selected_rows,&stream); }
         frames[0].node=0; frames[0].begin=0; frames[0].end=selected_rows; frames[0].depth=0;
-        frames[0].lower_bound=-INFINITY; frames[0].upper_bound=INFINITY;
+        frames[0].lower_bound=-INFINITY; frames[0].upper_bound=INFINITY; frames[0].histogram=SIZE_MAX;
+        if (hist) for (slot_count=0;slot_count<depth+2;++slot_count) slots[slot_count]=slot_count;
         while (stack_size) {
             gf_gbdt_train_frame frame=frames[--stack_size]; size_t n=frame.end-frame.begin;
             size_t best_feature=0; double g=0,h=0,cover=0,best_gain=0,best_threshold=0,best_left=0,best_right=0;
             uint64_t best_mask[4]={0,0,0,0}; int best_missing=0,best_categorical=0,found=0;
-            for (i=frame.begin;i<frame.end;++i) {
-                double w=weights?weights[order[i]]:1;
-                g+=grad[order[i]]; h+=hess[order[i]]; cover+=w==0?1:w;
-            }
+            double *own=NULL; size_t slot=SIZE_MAX,best_bin=0;
+            if (!weights && classes==0) { for (i=frame.begin;i<frame.end;++i) g+=grad[order[i]]; h=cover=(double)n; } /* every row counts one */
+            else if (!weights) { for (i=frame.begin;i<frame.end;++i) { g+=grad[order[i]]; h+=hess[order[i]]; } cover=(double)n; }
+            else for (i=frame.begin;i<frame.end;++i) { double w=weights[order[i]]; g+=grad[order[i]]; h+=hess[order[i]]; cover+=w==0?1:w; }
             if (!isfinite(g) || !isfinite(h) || !isfinite(cover) || !isfinite(g/(h+l2)*rate)) return GF_OVERFLOW;
             leaf(nodes+tree_start+frame.node,clip(-g/(h+l2),frame.lower_bound,frame.upper_bound)*rate);
             nodes[tree_start+frame.node].cover=cover;
+#define LEAF_DONE() do { if (selected_rows==rows) { double v_=nodes[tree_start+frame.node].value; for (i=frame.begin;i<frame.end;++i) { double *t_=&scores[order[i]*outputs+c]; *t_+=v_; if (!isfinite(*t_)) return GF_OVERFLOW; } } } while (0)
             if (frame.depth>=depth || min_leaf>n/2) {
                 if (config->loss==GF_GBDT_QUANTILE) {
                     double value; status=quantile(order+frame.begin,n,targets,scores,weights,alpha,&value);
                     if (status!=GF_OK) return status;
                     nodes[tree_start+frame.node].value=clip(value,frame.lower_bound,frame.upper_bound)*rate;
                 }
-                continue;
+                LEAF_DONE(); continue;
+            }
+            if (hist) {
+                slot=frame.histogram;
+                if (slot==SIZE_MAX) {
+                    slot=slots[--slot_count];
+                    build_histogram(parallel,hist+slot*d*BUCKETS,config->bin_map->binned,rows,feature_order,selected_features,order+frame.begin,n,grad,hess,near);
+                }
+                own=hist+slot*d*BUCKETS;
+            }
+            if (own && !config->monotone) { /* numeric features, fast */
+                split bests[MAX_TASKS]; scan_job w; double parent=split_score(g,h,l2); if (!isfinite(parent)) return GF_OVERFLOW;
+                w.s=shared_out(parallel,selected_features,400); w.hist=own; w.map=config->bin_map; w.categorical=config->categorical; w.selected=feature_order; w.g=g; w.h=h; w.l2=l2; w.parent=parent; w.min_gain=min_gain; w.min_hessian=min_hessian; w.n=n; w.min_leaf=min_leaf; w.room=room; w.best=bests;
+                gf_parallel_run(parallel,w.s.tasks,scan_task,&w);
+                for (i=0;i<w.s.tasks;++i) { const split *b=&bests[i]; if (b->overflow) return GF_OVERFLOW; if (b->found && (b->gain>best_gain || (b->gain==best_gain && b->feature<best_feature))) { found=1; best_gain=b->gain; best_feature=b->feature; best_bin=b->bin; best_missing=b->missing; best_threshold=config->bin_map->edges[b->feature*config->bin_map->edge_stride+b->bin]; } }
             }
             for (j=0;j<selected_features;++j) {
                 size_t feature=feature_order?feature_order[j]:j;
+                if (own && !config->monotone && !(config->categorical && config->categorical[feature])) continue;
                 if (config->categorical && config->categorical[feature]) {
                     uint16_t categories[255]; size_t k=0,missing=0,b,index,direction;
                     double mg=0,mh=0,parent,penalty=config->monotone?l2:l2+10;
                     memset(hg,0,255*sizeof(*hg)); memset(hh,0,255*sizeof(*hh)); memset(counts,0,255*sizeof(*counts));
-                    for (i=frame.begin;i<frame.end;++i) {
+                    if (own) {
+                        const double *t=own+feature*BUCKETS;
+                        for (b=0;b<255;++b) { hg[b]=t[3*b]; hh[b]=t[3*b+1]; counts[b]=(size_t)t[3*b+2]; }
+                        mg=t[765]; mh=t[766]; missing=(size_t)t[767];
+                    } else for (i=frame.begin;i<frame.end;++i) {
                         size_t row=order[i]; double x=data[row*d+feature];
                         if (isnan(x)) { ++missing; mg+=grad[row]; mh+=hess[row]; }
                         else { size_t code=(size_t)x; hg[code]+=grad[row]; hh[code]+=hess[row]; ++counts[code]; }
@@ -391,7 +515,8 @@ gf_status gf_gbdt_train(gf_gbdt *model,const double *data,const double *targets,
                                 gain=config->monotone?clipped_score(gl,hl,l2,wl)+clipped_score(g-gl,hr,l2,wr)-parent:
                                     split_score(gl,hl,penalty)+split_score(g-gl,hr,penalty)-parent;
                                 if (!isfinite(gain)) return GF_OVERFLOW;
-                                if (gain>best_gain && gain>min_gain) {
+                                /* on a tie the feature that comes first, as if all had been tried in order */
+                                if ((gain>best_gain || (gain==best_gain && found && !best_categorical && feature<best_feature)) && gain>min_gain) {
                                     found=1; best_gain=gain; best_feature=feature; best_threshold=0;
                                     best_missing=missing?side:(left_count>=n-left_count &&
                                         feature_has_missing(config->bin_map,data,rows,d,feature));
@@ -407,12 +532,17 @@ gf_status gf_gbdt_train(gf_gbdt *model,const double *data,const double *targets,
                 const double *edges=config->bin_map?config->bin_map->edges+feature*config->bin_map->edge_stride:NULL;
                 size_t value_bins=config->bin_map?config->bin_map->counts[feature]+1:bins;
                 size_t missing=0,left=0,b;
-                for (i=frame.begin;i<frame.end;++i) {
+                if (!own) for (i=frame.begin;i<frame.end;++i) {
                     size_t row=order[i]; double x=data[row*d+feature];
                     if (isnan(x)) { ++missing; mg+=grad[row]; mh+=hess[row]; }
                     else { if (x<low) low=x; if (x>high) high=x; }
                 }
                 if (value_bins<2 || (!edges && !(low<high))) continue;
+                if (own) {
+                    const double *t=own+feature*BUCKETS;
+                    for (b=0;b<value_bins;++b) { hg[b]=t[3*b]; hh[b]=t[3*b+1]; counts[b]=(size_t)t[3*b+2]; }
+                    if (config->bin_map->has_missing[feature]) { mg=t[765]; mh=t[766]; missing=(size_t)t[767]; }
+                } else {
                 memset(hg,0,value_bins*sizeof(*hg)); memset(hh,0,value_bins*sizeof(*hh)); memset(counts,0,value_bins*sizeof(*counts));
                 for (i=frame.begin;i<frame.end;++i) {
                     size_t row=order[i],bin; double x=data[row*d+feature];
@@ -421,24 +551,27 @@ gf_status gf_gbdt_train(gf_gbdt *model,const double *data,const double *targets,
                                quantile_bin(x,edges,value_bins-1)):bin_for(x,low,high,bins);
                     hg[bin]+=grad[row]; hh[bin]+=hess[row]; ++counts[bin];
                 }
+                }
                 parent=config->monotone?clipped_score(g,h,l2,clip(-g/(h+l2),frame.lower_bound,frame.upper_bound)):
                     split_score(g,h,l2);
                 if (!isfinite(parent)) return GF_OVERFLOW;
                 for (b=0;b+1<value_bins;++b) {
-                    int side; lg+=hg[b]; lh+=hh[b]; left+=counts[b];
+                    int side; if (!counts[b] && b) continue; /* the same split as the bin before; the first may part off the missing values */
+                    lg+=hg[b]; lh+=hh[b]; left+=counts[b];
                     for (side=0;side<=(missing?1:0);++side) {
                         size_t nl=left+(side?missing:0);
                         double gl=lg+(side?mg:0),hl=lh+(side?mh:0),hr=h-hl,gain,wl,wr;
                         if (nl<min_leaf || n-nl<min_leaf || hl<min_hessian || hr<min_hessian) continue;
-                        wl=clip(-gl/(hl+l2),frame.lower_bound,frame.upper_bound);
-                        wr=clip(-(g-gl)/(hr+l2),frame.lower_bound,frame.upper_bound);
-                        if (config->monotone && ((config->monotone[feature]>0 && wl>wr) ||
-                            (config->monotone[feature]<0 && wl<wr))) continue;
-                        gain=config->monotone?clipped_score(gl,hl,l2,wl)+clipped_score(g-gl,hr,l2,wr)-parent:
-                            split_score(gl,hl,l2)+split_score(g-gl,hr,l2)-parent;
+                        wl=wr=0;
+                        if (config->monotone) {
+                            wl=clip(-gl/(hl+l2),frame.lower_bound,frame.upper_bound);
+                            wr=clip(-(g-gl)/(hr+l2),frame.lower_bound,frame.upper_bound);
+                            if ((config->monotone[feature]>0 && wl>wr) || (config->monotone[feature]<0 && wl<wr)) continue;
+                            gain=clipped_score(gl,hl,l2,wl)+clipped_score(g-gl,hr,l2,wr)-parent;
+                        } else gain=split_score(gl,hl,l2)+split_score(g-gl,hr,l2)-parent;
                         if (!isfinite(gain)) return GF_OVERFLOW;
                         if (gain>best_gain && gain>min_gain) {
-                            found=1; best_gain=gain; best_feature=feature;
+                            found=1; best_gain=gain; best_feature=feature; best_bin=b;
                             best_threshold=edges?edges[b]:boundary(low,high,(double)(b+1)/(double)bins);
                             best_missing=missing?side:(left>=n-left && feature_has_missing(config->bin_map,data,rows,d,feature));
                             best_left=wl; best_right=wr; best_categorical=0;
@@ -446,14 +579,23 @@ gf_status gf_gbdt_train(gf_gbdt *model,const double *data,const double *targets,
                     }
                 }
             }
+            if (!found && hist) slots[slot_count++]=slot;
             if (!found && config->loss==GF_GBDT_QUANTILE) {
                 double value; status=quantile(order+frame.begin,n,targets,scores,weights,alpha,&value);
                 if (status!=GF_OK) return status;
                 nodes[tree_start+frame.node].value=clip(value,frame.lower_bound,frame.upper_bound)*rate;
             }
+            if (!found) LEAF_DONE();
             if (found) {
                 size_t left=frame.begin,right=frame.end,cut,left_node,right_node;
                 gf_tree_node *node;
+                if (own && !best_categorical) { /* the codes lie closer together than the data */
+                    const uint8_t *column=config->bin_map->binned+best_feature*rows; int gaps=config->bin_map->has_missing[best_feature];
+                    while (left<right) {
+                        size_t row=order[left],code=column[row],other=order[right-1]; int goes_left=gaps && code==255?best_missing:code<=best_bin;
+                        order[left]=goes_left?row:other; order[right-1]=goes_left?other:row; left+=(size_t)goes_left; right-=(size_t)!goes_left;
+                    }
+                }
                 while (left<right) {
                     size_t row=order[left]; double x=data[row*d+best_feature];
                     int goes_left;
@@ -466,12 +608,13 @@ gf_status gf_gbdt_train(gf_gbdt *model,const double *data,const double *targets,
                 }
                 cut=left;
                 if (cut-frame.begin<min_leaf || frame.end-cut<min_leaf) {
+                    if (hist) slots[slot_count++]=slot;
                     if (config->loss==GF_GBDT_QUANTILE) {
                         double value; status=quantile(order+frame.begin,n,targets,scores,weights,alpha,&value);
                         if (status!=GF_OK) return status;
                         nodes[tree_start+frame.node].value=clip(value,frame.lower_bound,frame.upper_bound)*rate;
                     }
-                    continue;
+                    LEAF_DONE(); continue;
                 }
                 if (node_capacity-used<2) return GF_BUFFER_TOO_SMALL;
                 if (local_count>UINT32_MAX-2) return GF_OVERFLOW;
@@ -479,15 +622,25 @@ gf_status gf_gbdt_train(gf_gbdt *model,const double *data,const double *targets,
                 leaf(nodes+used++,0); leaf(nodes+used++,0);
                 node=nodes+tree_start+frame.node; node->feature=(uint32_t)best_feature;
                 node->left=(uint32_t)left_node; node->right=(uint32_t)right_node;
-                node->threshold=best_threshold; node->missing_left=best_missing; node->gain=best_gain;
+                node->threshold=best_threshold; node->missing_left=(unsigned char)best_missing; node->gain=best_gain;
                 if (best_categorical) {
                     size_t code,needed_codes=0;
                     for (code=0;code<255;++code) if ((best_mask[code/64]>>(code%64))&1) ++needed_codes;
                     if (!config->category_storage || needed_codes>config->category_capacity-category_used)
                         return GF_BUFFER_TOO_SMALL;
-                    node->categorical=1; node->category_offset=category_used-category_start; node->category_count=needed_codes;
+                    node->categorical=1; node->category_offset=(uint32_t)(category_used-category_start); node->category_count=(uint32_t)needed_codes;
                     for (code=0;code<255;++code) if ((best_mask[code/64]>>(code%64))&1)
                         config->category_storage[category_used++]=(int32_t)code;
+                }
+                frames[stack_size].histogram=frames[stack_size+1].histogram=SIZE_MAX;
+                if (hist) { /* children that can split: count the smaller one, derive the other */
+                    size_t nl=cut-frame.begin,nr=frame.end-cut; int left_smaller=nl<=nr,deeper=frame.depth+1<depth,l=deeper && min_leaf<=nl/2,r=deeper && min_leaf<=nr/2;
+                    if (l || r) {
+                        size_t small=slots[--slot_count]; double *t=hist+small*d*BUCKETS;
+                        build_histogram(parallel,t,config->bin_map->binned,rows,feature_order,selected_features,order+(left_smaller?frame.begin:cut),left_smaller?nl:nr,grad,hess,near);
+                        if (left_smaller?r:l) { subtract_histogram(own,t,feature_order,selected_features); frames[stack_size+(left_smaller?0:1)].histogram=slot; } else slots[slot_count++]=slot;
+                        if (left_smaller?l:r) frames[stack_size+(left_smaller?1:0)].histogram=small; else slots[slot_count++]=small;
+                    } else slots[slot_count++]=slot;
                 }
                 frames[stack_size].node=right_node; frames[stack_size].begin=cut;
                 frames[stack_size].end=frame.end; frames[stack_size].depth=frame.depth+1;
@@ -512,14 +665,9 @@ gf_status gf_gbdt_train(gf_gbdt *model,const double *data,const double *targets,
         trees[iteration*outputs+c].nodes=nodes+tree_start; trees[iteration*outputs+c].node_count=local_count;
         trees[iteration*outputs+c].categories=category_used>category_start?config->category_storage+category_start:NULL;
         trees[iteration*outputs+c].category_count=category_used-category_start;
-        for (i=0;i<rows;++i) {
-            scores[i*outputs+c]+=tree_value(nodes+tree_start,trees[iteration*outputs+c].categories,data+i*d);
-            if (!isfinite(scores[i*outputs+c])) return GF_OVERFLOW;
-        }
-        if (validation) for (i=0;i<validation->rows;++i) {
-            validation->scores[i*outputs+c]+=tree_value(nodes+tree_start,trees[iteration*outputs+c].categories,validation->data+i*d);
-            if (!isfinite(validation->scores[i*outputs+c])) return GF_OVERFLOW;
-        }
+        /* without a sample the leaves have added their value already */
+        if (selected_rows!=rows) { status=add_tree(parallel,&trees[iteration*outputs+c],data,rows,d,scores+c,outputs); if (status!=GF_OK) return status; }
+        if (validation) { status=add_tree(parallel,&trees[iteration*outputs+c],validation->data,validation->rows,d,validation->scores+c,outputs); if (status!=GF_OK) return status; }
         }
         if (validation) {
             double loss;
@@ -528,6 +676,7 @@ gf_status gf_gbdt_train(gf_gbdt *model,const double *data,const double *targets,
             else if (iteration+1-best_round>=patience) break;
         }
     }
+#undef LEAF_DONE
     model->inputs=d; model->outputs=outputs; model->classes=classes; model->base=base;
     model->trees=trees; model->tree_count=(validation?best_round:rounds)*outputs; model->loss=config->loss;
     model->quantile_alpha=alpha; model->best_loss=validation?best_loss:0;

@@ -4,8 +4,8 @@
 #include <math.h>
 #include <string.h>
 
-#define HEADER 120u
-static const unsigned char magic[8]={'G','F','E','S',1,0,0,0};
+#define HEADER 136u
+static const unsigned char magic[8]={'G','F','E','S',2,0,0,0};
 static int binary64(void) { return sizeof(double)==8 && DBL_MANT_DIG==53 && DBL_MAX_EXP==1024 && FLT_RADIX==2; }
 static void put64(unsigned char *p,uint64_t v) { size_t i; for (i=0;i<8;++i) p[i]=(unsigned char)(v>>(8*i)); }
 static uint64_t get64(const unsigned char *p) { size_t i; uint64_t v=0; for (i=0;i<8;++i) v|=(uint64_t)p[i]<<(8*i); return v; }
@@ -105,8 +105,8 @@ gf_status gf_event_state_write(const gf_pending_events *p,const gf_event_replay 
     memcpy(bytes,magic,8); put64(bytes+8,(uint64_t)p->inputs); put64(bytes+16,(uint64_t)p->outputs);
     put64(bytes+24,(uint64_t)r->outputs); put64(bytes+32,(uint64_t)count); put64(bytes+40,(uint64_t)r->length);
     put64(bytes+48,(uint64_t)h->length); put64(bytes+56,p->sequence); putdouble(bytes+64,p->ttl);
-    put64(bytes+72,r->random_state); put64(bytes+80,h->random_state); put64(bytes+88,feedback);
-    put64(bytes+96,v->count); putdouble(bytes+104,v->mean); putdouble(bytes+112,v->deviation);
+    put64(bytes+72,r->random.hi); put64(bytes+80,r->random.lo); put64(bytes+88,h->random.hi); put64(bytes+96,h->random.lo);
+    put64(bytes+104,feedback); put64(bytes+112,v->count); putdouble(bytes+120,v->mean); putdouble(bytes+128,v->deviation);
     cursor=bytes+HEADER; stride=p->inputs+p->outputs;
     for (i=0;i<p->capacity;++i) if (p->slots[i].active && p->slots[i].expires>now) {
         put64(cursor,p->slots[i].id); put64(cursor+8,p->slots[i].sequence); putdouble(cursor+16,p->slots[i].expires-now);
@@ -126,13 +126,13 @@ static const unsigned char *record_at(const unsigned char *bytes,size_t index,si
 gf_status gf_event_state_read(const void *input,size_t length,double now,double elapsed,
                                gf_pending_events *p,gf_event_replay *r,gf_event_replay *h,
                                uint64_t *feedback,gf_event_value_stats *values) {
-    const unsigned char *bytes=(const unsigned char *)input,*entry; uint64_t fields[14];
+    const unsigned char *bytes=(const unsigned char *)input,*entry; uint64_t fields[16];
     size_t i,j,pc,rc,hc,a,b,total,n,retained=0,ps,rs,slot; double ttl,mean,dev;
     gf_status status;
     if (!binary64() || !input || !isfinite(now) || !isfinite(elapsed) || elapsed<0 || !feedback || !values ||
         !pending_ok(p,now) || !replay_ok(r) || !replay_ok(h) || r==h) return GF_INVALID_ARGUMENT;
     if (length<HEADER || memcmp(bytes,magic,8)) return GF_INVALID_FORMAT;
-    for (i=0;i<14;++i) fields[i]=get64(bytes+8+8*i);
+    for (i=0;i<16;++i) fields[i]=get64(bytes+8+8*i);
     for (i=0;i<6;++i) if (fields[i]>SIZE_MAX) return GF_OVERFLOW;
     if ((size_t)fields[0]!=p->inputs || (size_t)fields[0]!=r->inputs || (size_t)fields[0]!=h->inputs ||
         (size_t)fields[1]!=p->outputs || (size_t)fields[2]!=r->outputs || (size_t)fields[2]!=h->outputs)
@@ -143,7 +143,7 @@ gf_status gf_event_state_read(const void *input,size_t length,double now,double 
     if (rc>r->capacity || hc>h->capacity) return GF_BUFFER_TOO_SMALL;
     if (pc>SIZE_MAX-rc || pc+rc>SIZE_MAX-hc) return GF_OVERFLOW;
     n=pc+rc+hc; ps=p->inputs+p->outputs; rs=r->inputs+r->outputs;
-    ttl=getdouble(bytes+64); mean=getdouble(bytes+104); dev=getdouble(bytes+112);
+    ttl=getdouble(bytes+64); mean=getdouble(bytes+120); dev=getdouble(bytes+128);
     if (!isfinite(ttl) || ttl<=0 || !isfinite(mean) || !isfinite(dev) || dev<0) return GF_INVALID_FORMAT;
     for (i=0;i<n;++i) {
         double remaining=0; size_t off=i<pc?24:8,amount=i<pc?ps:rs;
@@ -185,8 +185,8 @@ gf_status gf_event_state_read(const void *input,size_t length,double now,double 
         entry=record_at(bytes,pc+rc+i,pc,rc,a,b); h->slots[i].id=get64(entry);
         for (j=0;j<rs;++j) h->data[i*rs+j]=getdouble(entry+8+8*j);
     }
-    r->length=rc; r->next=0; r->random_state=fields[8];
-    h->length=hc; h->next=0; h->random_state=fields[9];
-    *feedback=fields[10]; values->count=fields[11]; values->mean=mean; values->deviation=dev;
+    r->length=rc; r->next=0; r->random.hi=fields[8]; r->random.lo=fields[9];
+    h->length=hc; h->next=0; h->random.hi=fields[10]; h->random.lo=fields[11];
+    *feedback=fields[12]; values->count=fields[13]; values->mean=mean; values->deviation=dev;
     return GF_OK;
 }

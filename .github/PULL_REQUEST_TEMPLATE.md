@@ -1,7 +1,6 @@
 ## Change
 
-Describe the behavior and the matching gopher-learn v0.21.1 feature or the
-documented C extension.
+Describe the behavior and the feature of the roadmap it belongs to.
 
 ## Verification
 

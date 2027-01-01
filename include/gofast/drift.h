@@ -10,7 +10,7 @@ typedef struct {
     uint64_t min_samples, count;
     double mean, sum, min;
 } gf_page_hinkley;
-/* Initialize to the gopher-learn defaults. Configuration fields can then be
+/* Initialize to the defaults. Configuration fields can then be
  * changed before the first sample; invalid configurations are rejected. */
 gf_status gf_page_hinkley_init(gf_page_hinkley *detector);
 gf_status gf_page_hinkley_reset(gf_page_hinkley *detector);
@@ -31,7 +31,7 @@ typedef struct {
     gf_adwin_bucket buckets[GF_ADWIN_LEVELS][GF_ADWIN_MAX_BUCKETS+1];
 } gf_adwin;
 /* delta must be in (0,1); min_window and clock positive; max_buckets 2..8.
- * gopher-learn's defaults are .002, 5, 5, 1 respectively. */
+ * The defaults are .002, 5, 5, 1 respectively. */
 gf_status gf_adwin_init(gf_adwin *detector, double delta, uint64_t min_window,
                         size_t max_buckets, uint64_t clock);
 gf_status gf_adwin_reset(gf_adwin *detector);

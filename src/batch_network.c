@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-#include "gofast/batch_network.h"
-#include <math.h>
+#include "nn_internal.h"
 #include <string.h>
+#define MAX_TASKS 64
 
 typedef struct { size_t activations, input_grad, gradients, parameters, total; } batch_layout;
 static gf_status layout(const gf_batch_network *bn,size_t rows,size_t *offsets,batch_layout *out) {
@@ -69,12 +69,6 @@ gf_status gf_batch_network_parameter_count(const gf_batch_network *network,size_
     if (!parameters) return GF_INVALID_ARGUMENT;
     status=layout(network,2,NULL,&l); if (status!=GF_OK) return status;
     *parameters=l.parameters; return GF_OK;
-}
-static double derivative(gf_activation activation,double y) {
-    if (activation==GF_SIGMOID) return y*(1-y);
-    if (activation==GF_TANH) return 1-y*y;
-    if (activation==GF_RELU) return y>0?1:0;
-    return 1;
 }
 static gf_status activation(double *values,size_t rows,size_t width,gf_activation kind) {
     size_t i,j;
@@ -175,53 +169,66 @@ gf_status gf_batch_network_fold(const gf_batch_network *bn,gf_dense_network *out
     }
     result.layers=layers; result.count=count; *output=result; return GF_OK;
 }
-static gf_status check_optimizer(const gf_optimizer *o,size_t parameters) {
-    if (!o) return GF_OK;
-    if (o->parameters!=parameters || o->kind<GF_OPT_SGD || o->kind>GF_OPT_ADAM ||
-        !isfinite(o->clip_norm) || o->clip_norm<0 || !isfinite(o->weight_decay) || o->weight_decay<0 ||
-        (o->kind!=GF_OPT_SGD && (!o->first || !isfinite(o->beta1) || o->beta1<0 || o->beta1>=1)) ||
-        (o->kind==GF_OPT_ADAM && (!o->second || o->first==o->second || !isfinite(o->beta2) ||
-          o->beta2<0 || o->beta2>=1 || !isfinite(o->epsilon) || o->epsilon<=0))) return GF_INVALID_ARGUMENT;
-    return o->step==UINT64_MAX?GF_OVERFLOW:GF_OK;
+/* The parts of a step that several threads share, layer by layer. Every task
+ * has some of the rows, or some of the outputs over all rows in their order. */
+typedef enum { FORWARD, GRADIENTS, BACKWARD, CHANGE } part;
+typedef struct {
+    part what; gf_dense_layer *layer; size_t rows,count,tasks,at; const double *input; double *out,*previous,*gradients;
+    gf_optimizer *optimizer; double scale,rate,c1,c2; int commit; gf_status states[MAX_TASKS];
+} layer_job;
+static void layer_task(void *context,size_t index,size_t worker) {
+    layer_job *w=(layer_job *)context; gf_dense_layer *l=w->layer; size_t i,j,k,lo=index*w->count/w->tasks,hi=(index+1)*w->count/w->tasks,n=l->inputs,m=l->outputs; (void)worker;
+    w->states[index]=GF_OK;
+    switch (w->what) {
+    case FORWARD:
+        for (i=lo;i<hi;++i) for (j=0;j<m;++j) {
+            double value=l->biases[j];
+            for (k=0;k<n;++k) value+=l->weights[j*n+k]*w->input[i*n+k];
+            if (!isfinite(value)) { w->states[index]=GF_OVERFLOW; return; }
+            w->out[i*m+j]=value;
+        }
+        break;
+    case GRADIENTS:
+        for (j=lo;j<hi;++j) for (i=0;i<w->rows;++i) {
+            double value=w->out[i*m+j],*row=w->gradients+j*n; const double *in=w->input+i*n;
+            w->gradients[m*n+j]+=value; for (k=0;k<n;++k) row[k]+=value*in[k];
+        }
+        break;
+    case BACKWARD:
+        for (i=lo;i<hi;++i) {
+            double *row=w->previous+i*n; memset(row,0,n*sizeof(*row));
+            for (j=0;j<m;++j) { const double *weights=l->weights+j*n; double value=w->out[i*m+j]; for (k=0;k<n;++k) row[k]+=weights[k]*value; }
+            for (k=0;k<n;++k) if (!isfinite(row[k])) { w->states[index]=GF_OVERFLOW; return; }
+        }
+        break;
+    case CHANGE:
+        for (j=lo*n;j<hi*n;++j) {
+            w->states[index]=gf_nn_update(&l->weights[j],w->gradients[j]*w->scale,w->rate,w->optimizer?w->optimizer->weight_decay:0,w->optimizer,w->at+j,w->commit,w->c1,w->c2);
+            if (w->states[index]!=GF_OK) return;
+        }
+    }
 }
-static gf_status update_parameter(double *parameter,double gradient,double rate,double decay,
-                                   gf_optimizer *opt,size_t index,int commit) {
-    double base,result,first=0,second=0;
-    if (!isfinite(*parameter) || !isfinite(gradient)) return GF_OVERFLOW;
-    base=*parameter*(1-rate*decay);
-    if (!opt || opt->kind==GF_OPT_SGD) result=base-rate*gradient;
-    else if (opt->kind==GF_OPT_MOMENTUM) {
-        first=opt->beta1*opt->first[index]-rate*gradient; result=base+first;
-    } else {
-        double c1=1-pow(opt->beta1,(double)(opt->step+1));
-        double c2=1-pow(opt->beta2,(double)(opt->step+1));
-        first=opt->beta1*opt->first[index]+(1-opt->beta1)*gradient;
-        second=opt->beta2*opt->second[index]+(1-opt->beta2)*gradient*gradient;
-        result=base-rate*(first/c1)/(sqrt(second/c2)+opt->epsilon);
-    }
-    if (!isfinite(result) || !isfinite(first) || !isfinite(second) || second<0) return GF_OVERFLOW;
-    if (commit) {
-        *parameter=result;
-        if (opt && opt->kind!=GF_OPT_SGD) opt->first[index]=first;
-        if (opt && opt->kind==GF_OPT_ADAM) opt->second[index]=second;
-    }
+static gf_status share(layer_job *w,part what,const gf_parallel *parallel) {
+    size_t i,workers=gf_parallel_workers(parallel); w->what=what; w->count=what==FORWARD || what==BACKWARD?w->rows:w->layer->outputs;
+    w->tasks=workers<2?1:workers<MAX_TASKS/2?2*workers:MAX_TASKS; if (w->tasks>w->count) w->tasks=w->count;
+    gf_parallel_run(parallel,w->tasks,layer_task,w); for (i=0;i<w->tasks;++i) if (w->states[i]!=GF_OK) return w->states[i];
     return GF_OK;
 }
-static gf_status train(gf_batch_network *bn,const double *inputs,size_t ni,size_t rows,
-                        double rate,gf_optimizer *optimizer,gf_dense_batch_loss_gradient callback,void *user,double *loss,
+gf_status gf_batch_network_step(gf_batch_network *bn,const double *inputs,size_t ni,size_t rows,
+                        double rate,gf_optimizer *optimizer,gf_dense_batch_loss_gradient callback,void *user,const gf_parallel *parallel,double *loss,
                         double *scratch,size_t ns,size_t *offsets,size_t no,gf_batchnorm_cache *caches,size_t nc) {
     size_t required,need_offsets,need_caches,n,i,j,k,row,po; batch_layout l; gf_status status;
-    double total=0,*gradients,norm=0,gradient_scale; gf_random random; int dropout_used=0;
+    double total=0,*gradients,norm=0,gradient_scale; gf_random random; int dropout_used=0; layer_job job;
     if (!inputs || !callback || !loss || !scratch || !offsets || !caches || !isfinite(rate) || rate<=0) return GF_INVALID_ARGUMENT;
     status=gf_batch_network_workspace(bn,rows,&required,&need_offsets,&need_caches); if (status!=GF_OK) return status;
-    n=bn->count;
+    n=bn->count; memset(&job,0,sizeof job); job.rows=rows; job.optimizer=optimizer; job.rate=rate; parallel=gf_nn_worth(bn->network,rows,parallel);
     random=bn->random;
     if (rows>SIZE_MAX/bn->network->layers[0].inputs || rows*bn->network->layers[0].inputs>SIZE_MAX/sizeof(double)) return GF_OVERFLOW;
     if (ni!=rows*bn->network->layers[0].inputs) return GF_DIMENSION_MISMATCH;
     if (ns<required || no<need_offsets || nc<need_caches) return GF_BUFFER_TOO_SMALL;
     for (i=0;i<ni;++i) if (!isfinite(inputs[i])) return GF_INVALID_ARGUMENT;
     status=layout(bn,rows,offsets,&l); if (status!=GF_OK) return status;
-    status=check_optimizer(optimizer,l.parameters); if (status!=GF_OK) return status;
+    status=gf_nn_check_optimizer(optimizer,l.parameters); if (status!=GF_OK) return status;
     gradients=scratch+l.gradients; memset(gradients,0,l.parameters*sizeof(double));
     for (i=0;i<n;++i) {
         gf_dense_layer *layer=&bn->network->layers[i]; const gf_batch_layer *norm=&bn->layers[i];
@@ -233,12 +240,7 @@ static gf_status train(gf_batch_network *bn,const double *inputs,size_t ni,size_
             if (status!=GF_OK) return status;
             input=normalized;
         }
-        for (row=0;row<rows;++row) for (j=0;j<layer->outputs;++j) {
-            double value=layer->biases[j];
-            for (k=0;k<layer->inputs;++k) value+=layer->weights[j*layer->inputs+k]*input[row*layer->inputs+k];
-            if (!isfinite(value)) return GF_OVERFLOW;
-            out[row*layer->outputs+j]=value;
-        }
+        job.layer=layer; job.input=input; job.out=out; status=share(&job,FORWARD,parallel); if (status!=GF_OK) return status;
         if (norm->state && !norm->normalize_inputs) {
             size_t count=rows*layer->outputs;
             status=gf_batchnorm_forward(norm->state,out,count,rows,1,out,count,&caches[i],
@@ -276,17 +278,9 @@ static gf_status train(gf_batch_network *bn,const double *inputs,size_t ni,size_
                                           gradients+po+nw+layer->outputs,gradients+po+nw+layer->outputs+dim,dim);
             if (status!=GF_OK) return status;
         }
-        for (row=0;row<rows;++row) for (j=0;j<layer->outputs;++j) {
-            double value=dz[row*layer->outputs+j];
-            gradients[po+nw+j]+=value;
-            for (k=0;k<layer->inputs;++k) gradients[po+j*layer->inputs+k]+=value*layer_input[row*layer->inputs+k];
-        }
-        for (row=0;row<rows;++row) for (k=0;k<layer->inputs;++k) {
-            double value=0;
-            for (j=0;j<layer->outputs;++j) value+=layer->weights[j*layer->inputs+k]*dz[row*layer->outputs+j];
-            if (!isfinite(value)) return GF_OVERFLOW;
-            previous[row*layer->inputs+k]=value;
-        }
+        job.layer=layer; job.input=layer_input; job.out=dz; job.previous=previous; job.gradients=gradients+po;
+        status=share(&job,GRADIENTS,parallel); if (status!=GF_OK) return status;
+        status=share(&job,BACKWARD,parallel); if (status!=GF_OK) return status;
         if (norm->state && norm->normalize_inputs) {
             status=gf_batchnorm_backward(norm->state,&caches[index],previous,rows*layer->inputs,previous,rows*layer->inputs,
                                           gradients+po+nw+layer->outputs,gradients+po+nw+layer->outputs+dim,dim);
@@ -296,9 +290,9 @@ static gf_status train(gf_batch_network *bn,const double *inputs,size_t ni,size_
             size_t at=row*layer->inputs+k;
             if (bn->layers[index-1].dropout>0) {
                 double mask=scratch[offsets[3*n+index-1]+at];
-                previous[at]=mask?previous[at]*derivative(bn->network->layers[index-1].activation,
+                previous[at]=mask?previous[at]*gf_nn_derivative(bn->network->layers[index-1].activation,
                                                           scratch[offsets[index-1]+at]/mask)*mask:0;
-            } else previous[at]*=derivative(bn->network->layers[index-1].activation,scratch[offsets[index-1]+at]);
+            } else previous[at]*=gf_nn_derivative(bn->network->layers[index-1].activation,scratch[offsets[index-1]+at]);
             if (!isfinite(previous[at])) return GF_OVERFLOW;
         }
     }
@@ -316,25 +310,22 @@ static gf_status train(gf_batch_network *bn,const double *inputs,size_t ni,size_
             if (!isfinite(mean) || !isfinite(variance) || variance<0 || !isfinite(variance+b->config.epsilon)) return GF_OVERFLOW;
         }
     }
+    gf_nn_adam_factors(optimizer,&job.c1,&job.c2); job.scale=gradient_scale;
     for (k=0;k<2;++k) {
         po=0;
         for (i=0;i<n;++i) {
             gf_dense_layer *layer=&bn->network->layers[i]; gf_batchnorm *b=bn->layers[i].state;
             size_t nw=layer->inputs*layer->outputs,dim=b?b->dimensions:0;
-            for (j=0;j<nw;++j) {
-                status=update_parameter(&layer->weights[j],gradients[po+j]*gradient_scale,rate,
-                                         optimizer?optimizer->weight_decay:0,optimizer,po+j,(int)k);
-                if (status!=GF_OK) return status;
-            }
+            job.layer=layer; job.gradients=gradients+po; job.at=po; job.commit=(int)k; status=share(&job,CHANGE,parallel); if (status!=GF_OK) return status;
             for (j=0;j<layer->outputs;++j) {
-                status=update_parameter(&layer->biases[j],gradients[po+nw+j]*gradient_scale,rate,0,optimizer,po+nw+j,(int)k);
+                status=gf_nn_update(&layer->biases[j],gradients[po+nw+j]*gradient_scale,rate,0,optimizer,po+nw+j,(int)k,job.c1,job.c2);
                 if (status!=GF_OK) return status;
             }
             for (j=0;j<dim;++j) {
-                status=update_parameter(&b->gain[j],gradients[po+nw+layer->outputs+j]*gradient_scale,rate,0,optimizer,
-                                         po+nw+layer->outputs+j,(int)k); if (status!=GF_OK) return status;
-                status=update_parameter(&b->shift[j],gradients[po+nw+layer->outputs+dim+j]*gradient_scale,rate,0,optimizer,
-                                         po+nw+layer->outputs+dim+j,(int)k); if (status!=GF_OK) return status;
+                status=gf_nn_update(&b->gain[j],gradients[po+nw+layer->outputs+j]*gradient_scale,rate,0,optimizer,
+                                         po+nw+layer->outputs+j,(int)k,job.c1,job.c2); if (status!=GF_OK) return status;
+                status=gf_nn_update(&b->shift[j],gradients[po+nw+layer->outputs+dim+j]*gradient_scale,rate,0,optimizer,
+                                         po+nw+layer->outputs+dim+j,(int)k,job.c1,job.c2); if (status!=GF_OK) return status;
             }
             po+=nw+layer->outputs+2*dim;
         }
@@ -350,12 +341,12 @@ gf_status gf_batch_network_train(gf_batch_network *network,const double *inputs,
                                   double rate,gf_dense_batch_loss_gradient callback,void *user,double *loss,
                                   double *scratch,size_t scratch_count,size_t *offsets,size_t offset_count,
                                   gf_batchnorm_cache *caches,size_t cache_count) {
-    return train(network,inputs,input_values,rows,rate,NULL,callback,user,loss,scratch,scratch_count,offsets,offset_count,caches,cache_count);
+    return gf_batch_network_step(network,inputs,input_values,rows,rate,NULL,callback,user,NULL,loss,scratch,scratch_count,offsets,offset_count,caches,cache_count);
 }
 gf_status gf_batch_network_train_with(gf_batch_network *network,const double *inputs,size_t input_values,size_t rows,
                                        double rate,gf_optimizer *optimizer,gf_dense_batch_loss_gradient callback,void *user,double *loss,
                                        double *scratch,size_t scratch_count,size_t *offsets,size_t offset_count,
                                        gf_batchnorm_cache *caches,size_t cache_count) {
     if (!optimizer) return GF_INVALID_ARGUMENT;
-    return train(network,inputs,input_values,rows,rate,optimizer,callback,user,loss,scratch,scratch_count,offsets,offset_count,caches,cache_count);
+    return gf_batch_network_step(network,inputs,input_values,rows,rate,optimizer,callback,user,NULL,loss,scratch,scratch_count,offsets,offset_count,caches,cache_count);
 }

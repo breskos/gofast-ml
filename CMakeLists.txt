@@ -4,8 +4,10 @@ option(GOFAST_HOSTED "Build numeric parsing, JSON persistence and raw-record pip
 # Sources and tests are discovered like in the Makefile.
 file(GLOB GOFAST_SOURCES CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} src/*.c)
 if(NOT GOFAST_HOSTED)
-  list(REMOVE_ITEM GOFAST_SOURCES src/parse.c src/persist.c src/pipeline.c
-       src/schema.c src/model.c src/model_logistic_state.c)
+  list(REMOVE_ITEM GOFAST_SOURCES src/parse.c src/persist.c src/persist_online.c src/pipeline.c
+       src/schema.c src/model.c src/records.c src/records_file.c src/encoder_file.c src/model_file.c src/threads.c src/text.c)
+else()
+  find_package(Threads REQUIRED)
 endif()
 add_library(gofast ${GOFAST_SOURCES})
 target_include_directories(gofast PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
@@ -14,6 +16,9 @@ if(NOT MSVC)
   # Fused multiply-add would make results depend on the CPU.
   target_compile_options(gofast PRIVATE -ffp-contract=off)
   target_link_libraries(gofast PUBLIC m)
+endif()
+if(GOFAST_HOSTED)
+  target_link_libraries(gofast PUBLIC Threads::Threads)
 endif()
 include(CTest)
 if(BUILD_TESTING AND GOFAST_HOSTED)

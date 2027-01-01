@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-/* Linear, logistic, k-means and PCA models against the Go reference. */
+/* Linear, logistic, k-means and PCA models against reference data. */
 #include "support.h"
 #include "gofast/cluster.h"
 #include "gofast/linear.h"

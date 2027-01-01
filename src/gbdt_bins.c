@@ -91,7 +91,7 @@ gf_status gf_gbdt_bin_map_encode(const gf_gbdt_bin_map *map,const double *data,s
                 if (x<0 || x>254 || trunc(x)!=x) return GF_INVALID_ARGUMENT;
                 output[f*rows+i]=(uint8_t)x;
             } else {
-                while (lo<hi) { size_t mid=lo+(hi-lo)/2; if (edges[mid]<x) lo=mid+1; else hi=mid; }
+                while (hi) { size_t half=hi/2; int above=edges[lo+half]<x; lo=above?lo+half+1:lo; hi=above?hi-half-1:half; } /* hi is the length */
                 output[f*rows+i]=(uint8_t)lo;
             }
         }

@@ -40,8 +40,7 @@ typedef struct { double value; size_t class_index; gf_label label; } gf_model_pr
  * For GBDT, callers must first validate the entire tree with gf_gbdt_validate.
  * Classification requires one label per output; regression requires one
  * output. Calibration and threshold selection are classification-only.
- * This descriptor does not yet include intervals, series or Go's
- * full-model JSON persistence. */
+ * Intervals and time series belong to records.h. */
 gf_status gf_raw_model_validate(const gf_raw_model *model);
 /* Encode positional fields and predict. Classification scores has exactly
  * label_count entries; regression uses scores=NULL, score_count=0. feature
@@ -117,88 +116,26 @@ gf_status gf_raw_model_score_records(const gf_raw_model *model, const gf_text_sp
                                       double *features, size_t feature_count,
                                       char *text_scratch, size_t text_capacity,
                                       double *model_scratch, size_t model_scratch_count);
-/* Native binary checkpoint for a regression linear model and its numeric
- * pipeline (number, boolean, duration and missing-indicator columns only),
- * without a feature permutation.
- * It excludes categorical encoders, labels, intervals and Go full-model JSON.
- * Uses little-endian IEEE binary64 and a caller-provided byte buffer; no heap
- * or filesystem is used. All storage must be distinct. */
-gf_status gf_raw_linear_state_size(const gf_raw_model *model, size_t *bytes);
-gf_status gf_raw_linear_state_write(const gf_raw_model *model, void *output, size_t capacity, size_t *written);
-/* Read into caller-owned arrays. columns and weights each need one entry per
- * feature; offsets and factors are required only if the checkpoint has a
- * feature scaler. Pipeline and model descriptors change only after validation.
- * The returned model borrows pipeline and all arrays. */
-gf_status gf_raw_linear_state_read(const void *input, size_t length,
-                                   gf_pipeline_column *columns, size_t column_capacity,
-                                   double *weights, size_t weight_capacity,
-                                   double *offsets, double *factors, size_t scaler_capacity,
-                                   gf_pipeline *pipeline, gf_raw_model *model);
-/* Native binary checkpoint for a numeric logistic raw model. Supported
- * pipeline columns match the raw linear checkpoint. Labels are preserved as
- * byte spans; calibration and feature permutations are not included. The
- * format is separate from Go's full-model JSON. */
-gf_status gf_raw_logistic_state_size(const gf_raw_model *model, size_t *bytes);
-gf_status gf_raw_logistic_state_write(const gf_raw_model *model, void *output, size_t capacity, size_t *written);
-/* All destination arrays are caller-owned, distinct and may be changed only
- * after the complete document has been validated. labels has one entry per
- * class, label_bytes contains concatenated label data. */
-gf_status gf_raw_logistic_state_read(const void *input, size_t length,
-                                     gf_pipeline_column *columns, size_t column_capacity,
-                                     double *weights, size_t weight_capacity,
-                                     double *biases, size_t bias_capacity,
-                                     double *offsets, double *factors, size_t scaler_capacity,
-                                     gf_label *labels, size_t label_capacity,
-                                     char *label_bytes, size_t label_byte_capacity,
-                                     gf_pipeline *pipeline, gf_raw_model *model);
-/* Write a gopher-learn v2 "model" JSON document for the scalar numeric
- * linear/logistic subset. field_names maps input-column indices to Go record
- * names; target_name is the name of the predicted field. Number, formatted
- * number, vector, coordinates, boolean, duration and adjacent missing-indicator columns are supported, optionally
- * with a feature scaler. Text encoders, calibration, thresholds, target
- * scaling and feature permutations are excluded. scaler_method is used only
- * if the pipeline has a scaler. JSON uses the C numeric locale. The output
- * ends in newline, without a NUL byte. Input and output storage must be
- * distinct. Hosted profile only. */
-gf_status gf_raw_model_go_json_size(const gf_raw_model *model,
-                                    const gf_label *field_names, size_t field_name_count,
-                                    gf_label target_name, gf_scale_method scaler_method,
-                                    size_t *bytes);
-gf_status gf_raw_model_go_json_write(const gf_raw_model *model,
-                                     const gf_label *field_names, size_t field_name_count,
-                                     gf_label target_name, gf_scale_method scaler_method,
-                                     char *output, size_t capacity, size_t *written);
-typedef struct {
-    gf_pipeline_column *columns; size_t column_capacity;
-    double *weights; size_t weight_capacity;
-    double *biases; size_t bias_capacity;
-    double *offsets, *factors; size_t scaler_capacity;
-    gf_label *labels; size_t label_capacity;
-    char *label_bytes; size_t label_byte_capacity;
-    gf_label *field_names; size_t field_name_capacity;
-    char *field_name_bytes; size_t field_name_byte_capacity;
-    char *target_bytes; size_t target_capacity;
-    /* Required only when JSON columns use decimal, unit or family metadata. */
-    gf_number_format *formats; size_t format_capacity;
-    char *format_units; size_t format_unit_capacity;
-    /* Vector fills are concatenated by field; also scratch for coordinate fills. */
-    gf_pipeline_vector *vectors; size_t vector_capacity;
-    double *vector_fills; size_t vector_fill_capacity;
-    gf_pipeline_coordinates *coordinates; size_t coordinate_capacity;
-} gf_raw_model_go_json_storage;
-/* Read version-2 or version-3 gopher-learn model JSON for the same scalar
- * numeric linear/logistic subset. Input field positions follow the order of
- * columns in the JSON document; field_names gives those names for binding
- * records. The returned model and pipeline borrow every storage array.
- * Input JSON and all writable storage must be distinct.
- * Unsupported model components and column formats are rejected. Storage
- * may be partially modified on failure; descriptors and outputs change only
- * after the complete document validates. Hosted profile only. */
-gf_status gf_raw_model_go_json_read(const char *json, size_t length,
-                                    gf_raw_model_go_json_storage *storage,
-                                    gf_pipeline *pipeline, gf_raw_model *model,
-                                    gf_label *target_name, size_t *field_count,
-                                    gf_scale_method *scaler_method);
+/* One file for a model of any kind: predictor, every kind of column with its
+ * encoder, scaling, labels, calibration and threshold. An online tree or
+ * forest keeps its whole state and learns on exactly as before; a network with
+ * batch normalization keeps its statistics and random numbers, the state of an
+ * optimizer is not part of a model. Little-endian with a checksum. names is
+ * optional and holds the name of every field of a record. size and write
+ * validate the model; GF_INVALID_ARGUMENT also reports a weight that is not
+ * finite. */
+gf_status gf_raw_model_size(const gf_raw_model *model, const gf_label *names, size_t name_count, size_t *bytes);
+gf_status gf_raw_model_write(const gf_raw_model *model, const gf_label *names, size_t name_count, void *output, size_t capacity, size_t *written);
+/* open reports the memory that read needs, aligned for double and size_t. The
+ * model points into it and not into the file. names and name_count may be NULL. */
+gf_status gf_raw_model_open(const void *input, size_t length, size_t *memory_bytes);
+gf_status gf_raw_model_read(const void *input, size_t length, void *memory, size_t bytes,
+                            gf_raw_model *model, const gf_label **names, size_t *name_count);
+/* The same for a pipeline alone: encoders and scaling without a model. */
+gf_status gf_pipeline_size(const gf_pipeline *pipeline, size_t *bytes);
+gf_status gf_pipeline_write(const gf_pipeline *pipeline, void *output, size_t capacity, size_t *written);
+gf_status gf_pipeline_open(const void *input, size_t length, size_t *memory_bytes);
+gf_status gf_pipeline_read(const void *input, size_t length, void *memory, size_t bytes, gf_pipeline *pipeline);
 #ifdef __cplusplus
 }
 #endif

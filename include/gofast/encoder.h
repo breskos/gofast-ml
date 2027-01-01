@@ -36,13 +36,13 @@ gf_status gf_float_reducer_fit(gf_float_reducer *model, const double *data, size
                                 size_t *order_scratch, size_t order_count);
 gf_status gf_float_reducer_encode(const gf_float_reducer *model, const double *input,
                                    size_t input_count, double *output, size_t output_count);
-/* gopher-learn-compatible signed FNV-1a hashing for ASCII text. Non-ASCII
+/* Signed FNV-1a hashing for ASCII text. Non-ASCII
  * input is rejected; Unicode case-folding/tokenization is not implemented.
  * Output is zeroed first and must not overlap input. */
 gf_status gf_hashing_encode_ascii(const char *text, size_t length,
                                   double *output, size_t dimensions);
 /* Unicode 17 UTF-8 tokenization and simple lowercase mappings, matching the
- * Go unicode package used to generate the tables. Invalid UTF-8 is treated as
+ * Unicode version used to generate the tables. Invalid UTF-8 is treated as
  * a separator. Normalization joins lowercase letter/digit tokens with spaces;
  * output is a byte span without a NUL terminator and cannot overlap input.
  * The Unicode data is compiled into a separate object so static builds that
@@ -54,7 +54,7 @@ gf_status gf_hashing_encode_utf8(const char *text, size_t length,
 /* Recognize an empty/Unicode-whitespace-only value, or NA, N/A, NaN, null,
  * none or ? with ASCII case-insensitive comparison and Unicode trimming. */
 gf_status gf_text_is_missing_utf8(const char *text, size_t length, int *missing);
-/* Parse the Go model's English/German boolean words, using Unicode trimming
+/* Parse the English/German boolean words, using Unicode trimming
  * and ASCII case-insensitive comparison. Output changes only on success. */
 gf_status gf_text_parse_boolean_utf8(const char *text, size_t length, int *value);
 typedef struct { const char *data; size_t length; } gf_text_span;
@@ -106,7 +106,7 @@ typedef struct {
     const char *text;
     size_t count, text_length;
 } gf_dictionary;
-/* ASCII normalization matches gopher-learn for ASCII input: lower-case
+/* ASCII normalization: lower-case
  * alphanumeric tokens separated by one space. Entries retain encounter
  * order. All buffers are distinct and remain alive and unchanged after fit.
  * Temporary normalization needs enough unused text buffer space for the
@@ -151,7 +151,7 @@ typedef struct {
     char *scratch; size_t scratch_capacity;
     char *combination; size_t combination_capacity;
 } gf_text_scan_storage;
-/* Heuristics corresponding to the Go encoder's default configuration.
+/* Heuristics with the default configuration.
  * Storage is caller-owned and distinct; entries and text must fit all unique
  * normalized strings, tokens and tag combinations. The result changes only
  * on success; scratch and storage can be overwritten on errors. */

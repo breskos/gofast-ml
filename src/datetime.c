@@ -14,6 +14,24 @@ static int consume(const char *s,size_t end,size_t *pos,char ch) {
     if (*pos==end || s[*pos]!=ch) return 0;
     ++*pos; return 1;
 }
+/* English names, in full or with three letters, in any case. */
+static size_t letters(const char *s,size_t end,size_t at) { size_t n=0; while (at+n<end && ((s[at+n]>='A' && s[at+n]<='Z') || (s[at+n]>='a' && s[at+n]<='z'))) ++n; return n; }
+static int same_name(const char *s,size_t n,const char *name) {
+    size_t i; if (n!=3 && n!=strlen(name)) return 0;
+    for (i=0;i<n;++i) if ((s[i]|32)!=(name[i]|32)) return 0;
+    return 1;
+}
+static int month_name(const char *s,size_t end,size_t *pos,int *month) {
+    static const char *const names[]={"January","February","March","April","May","June","July","August","September","October","November","December"};
+    size_t n=letters(s,end,*pos); int i;
+    for (i=0;i<12;++i) if (same_name(s+*pos,n,names[i])) { *month=i+1; *pos+=n; return 1; }
+    return 0;
+}
+static void weekday_name(const char *s,size_t end,size_t *pos) { /* optional, with comma and space */
+    static const char *const names[]={"Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"};
+    size_t n=letters(s,end,*pos),i;
+    if (end-*pos>n+2 && s[*pos+n]==',' && s[*pos+n+1]==' ') for (i=0;i<7;++i) if (same_name(s+*pos,n,names[i])) { *pos+=n+2; return; }
+}
 static int64_t days_from_civil(int year,int month,int day) {
     int era,year_of_era,day_of_year,day_of_era;
     year-=month<=2; era=(year>=0?year:year-399)/400; year_of_era=year-era*400;
@@ -57,7 +75,7 @@ static gf_status parse_unix(const char *text,size_t start,size_t end,int millis,
 gf_status gf_datetime_parse(const char *text,size_t length,gf_datetime_format format,gf_datetime *out) {
     gf_datetime v; size_t p=0,end=length; int first=0,second=0,year=0,sign=1,zh=0,zm=0; double fraction=0,scale=.1;
     static const int days[]={31,28,31,30,31,30,31,31,30,31,30,31};
-    if (!text || !out || format<GF_DATE_YMD_DASH || format>GF_DATE_UNIX_MILLISECONDS) return GF_INVALID_ARGUMENT;
+    if (!text || !out || format<GF_DATE_YMD_DASH || format>GF_DATE_MDY_NAME) return GF_INVALID_ARGUMENT;
     while (p<end && whitespace(text[p])) ++p;
     while (end>p && whitespace(text[end-1])) --end;
     if (p==end) return GF_INVALID_FORMAT;
@@ -65,17 +83,27 @@ gf_status gf_datetime_parse(const char *text,size_t length,gf_datetime_format fo
         return parse_unix(text,p,end,format==GF_DATE_UNIX_MILLISECONDS,out);
     memset(&v,0,sizeof v);
     if (format!=GF_TIME_HMS) {
-        char sep=(format==GF_DATE_YMD_DASH?'-':format==GF_DATE_DMY_DOT?'.':'/');
-        if (format==GF_DATE_YMD_DASH || format==GF_DATE_YMD_SLASH) {
-            if (!number(text,end,&p,4,4,&year) || !consume(text,end,&p,sep) ||
-                !number(text,end,&p,1,2,&first) || !consume(text,end,&p,sep) ||
-                !number(text,end,&p,1,2,&second)) return GF_INVALID_FORMAT;
+        char sep=(format==GF_DATE_YMD_DASH || format==GF_DATE_YM_DASH?'-':format==GF_DATE_DMY_DOT || format==GF_DATE_DMY_DOT_SHORT?'.':'/');
+        int short_year=format>=GF_DATE_DMY_DOT_SHORT && format<=GF_DATE_MDY_SLASH_SHORT;
+        if (format==GF_DATE_YMD_DASH || format==GF_DATE_YMD_SLASH || format==GF_DATE_YM_DASH) {
+            if (!number(text,end,&p,4,4,&year) || !consume(text,end,&p,sep) || !number(text,end,&p,format==GF_DATE_YM_DASH?2:1,2,&first)) return GF_INVALID_FORMAT;
+            if (format==GF_DATE_YM_DASH) { if (p!=end) return GF_INVALID_FORMAT; second=1; }
+            else if (!consume(text,end,&p,sep) || !number(text,end,&p,1,2,&second)) return GF_INVALID_FORMAT;
             v.month=first; v.day=second;
+        } else if (format==GF_DATE_DMY_NAME) {
+            weekday_name(text,end,&p);
+            if (!number(text,end,&p,1,2,&v.day) || p==end || ((sep=text[p])!=' ' && sep!='-')) return GF_INVALID_FORMAT;
+            ++p; if (!month_name(text,end,&p,&v.month) || !consume(text,end,&p,sep) || !number(text,end,&p,4,4,&year)) return GF_INVALID_FORMAT;
+        } else if (format==GF_DATE_MDY_NAME) {
+            if (!month_name(text,end,&p,&v.month) || !consume(text,end,&p,' ') || !number(text,end,&p,1,2,&v.day) ||
+                !consume(text,end,&p,',') || !consume(text,end,&p,' ') || !number(text,end,&p,4,4,&year)) return GF_INVALID_FORMAT;
         } else {
+            size_t width=short_year?2:4;
             if (!number(text,end,&p,1,2,&first) || !consume(text,end,&p,sep) ||
                 !number(text,end,&p,1,2,&second) || !consume(text,end,&p,sep) ||
-                !number(text,end,&p,4,4,&year)) return GF_INVALID_FORMAT;
-            if (format==GF_DATE_MDY_SLASH) { v.month=first; v.day=second; }
+                !number(text,end,&p,width,width,&year)) return GF_INVALID_FORMAT;
+            if (short_year) { if (p!=end) return GF_INVALID_FORMAT; year+=year>=69?1900:2000; }
+            if (format==GF_DATE_MDY_SLASH || format==GF_DATE_MDY_SLASH_SHORT) { v.month=first; v.day=second; }
             else { v.day=first; v.month=second; }
         }
         v.year=year; v.has_date=1;
@@ -87,7 +115,7 @@ gf_status gf_datetime_parse(const char *text,size_t length,gf_datetime_format fo
         }
     } else v.has_time=1;
     if (v.has_time) {
-        if (!number(text,end,&p,2,2,&v.hour) || !consume(text,end,&p,':') ||
+        if (!number(text,end,&p,1,2,&v.hour) || !consume(text,end,&p,':') ||
             !number(text,end,&p,2,2,&v.minute)) return GF_INVALID_FORMAT;
         if (p<end && text[p]==':') {
             ++p; if (!number(text,end,&p,2,2,&v.second)) return GF_INVALID_FORMAT;
@@ -98,11 +126,17 @@ gf_status gf_datetime_parse(const char *text,size_t length,gf_datetime_format fo
             }
         }
         if (v.hour>23 || v.minute>59 || v.second>59) return GF_INVALID_FORMAT;
-        if (p<end && text[p]=='Z') ++p;
+        if (p<end && text[p]==' ') ++p; /* before AM, PM or a zone */
+        if (end-p==2 && (text[p]=='A' || text[p]=='P') && text[p+1]=='M') {
+            if (v.hour>12) return GF_INVALID_FORMAT;
+            v.hour=v.hour%12+(text[p]=='P'?12:0); p+=2;
+        } else if (p<end && text[p]=='Z') ++p;
+        else if (end-p==3 && (!memcmp(text+p,"GMT",3) || !memcmp(text+p,"UTC",3))) p+=3;
         else if (p<end && (text[p]=='+' || text[p]=='-')) {
             sign=text[p++]=='-'?-1:1;
-            if (!number(text,end,&p,2,2,&zh) || !consume(text,end,&p,':') || !number(text,end,&p,2,2,&zm) ||
-                zh>23 || zm>59) return GF_INVALID_FORMAT;
+            if (!number(text,end,&p,2,2,&zh)) return GF_INVALID_FORMAT;
+            (void)consume(text,end,&p,':');
+            if (!number(text,end,&p,2,2,&zm) || zh>23 || zm>59) return GF_INVALID_FORMAT;
             v.timezone_minutes=sign*(zh*60+zm);
         }
     }
@@ -260,8 +294,8 @@ gf_status gf_duration_parse(const char *text,size_t length,double *seconds) {
 
 gf_status gf_datetime_detect(const char *const *values,const size_t *lengths,size_t count,
                               gf_datetime_format *format,int *has_date,int *has_time,double *origin) {
-    static const gf_datetime_format order[]={GF_DATE_YMD_DASH,GF_DATE_YMD_SLASH,GF_DATE_DMY_DOT,
-        GF_DATE_DMY_SLASH,GF_DATE_MDY_SLASH,GF_TIME_HMS,GF_DATE_UNIX_SECONDS,GF_DATE_UNIX_MILLISECONDS};
+    static const gf_datetime_format order[]={GF_DATE_YMD_DASH,GF_DATE_YMD_SLASH,GF_DATE_YM_DASH,GF_DATE_DMY_DOT,GF_DATE_DMY_DOT_SHORT,
+        GF_DATE_DMY_SLASH,GF_DATE_MDY_SLASH,GF_DATE_DMY_SLASH_SHORT,GF_DATE_MDY_SLASH_SHORT,GF_DATE_DMY_NAME,GF_DATE_MDY_NAME,GF_TIME_HMS,GF_DATE_UNIX_SECONDS,GF_DATE_UNIX_MILLISECONDS};
     size_t i,k; int valid_value=0;
     if (!values || !lengths || !count || !format || !has_date || !has_time || !origin) return GF_INVALID_ARGUMENT;
     for (i=0;i<count;++i) {

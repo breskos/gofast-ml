@@ -131,7 +131,7 @@ gf_status gf_encode_coordinates(double latitude, double longitude, double *outpu
  * is a byte span in line and can be text or parsed with gf_parse_float.
  * Feature storage may be overwritten on errors; label changes only on success.
  * Empty lines and comment lines return GF_END. UTF-8 whitespace and the full
- * Go ParseFloat grammar are not supported. No dynamic allocation. */
+ * full float grammar are not supported. No dynamic allocation. */
 gf_status gf_libsvm_parse_line(const char *line, size_t length, double *features,
                                size_t feature_count, gf_csv_field *label);
 #ifdef __cplusplus

@@ -11,6 +11,11 @@ separated by single spaces. Matrices are row-major. Lines starting with `#`
 are comments. `fixture_open` in [`tests/support.h`](../support.h) reads the
 format. Values are printed with enough digits to restore the same binary64.
 
+`formats.txt` holds texts instead of names and numbers: a line with `@` starts
+a column with its name, kind and format, `+` is a value to detect the kind from,
+and `?` a value with its features and text parts, or -1 if it is refused. Fields
+are separated by tabs.
+
 `*.gln` files are networks in gopher-learn's binary `GLN1` format.
 
 The library reproduces the random streams of the reference (see

@@ -21,7 +21,7 @@ typedef struct {
     uint32_t layers, labels;
 } gf_network32;
 
-/* GLN1 is the float32 network format of gopher-learn. No memory is allocated. */
+/* GLN1 is a compact float32 network format. No memory is allocated. */
 gf_status gf_network32_open(gf_network32 *network, const void *data, size_t size);
 
 /* scratch must hold network->scratch_floats floats and must not overlap input,

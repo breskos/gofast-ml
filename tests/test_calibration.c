@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-/* Calibration, thresholds, score metrics and losses against the Go reference. */
+/* Calibration, thresholds, score metrics and losses against reference data. */
 #include "support.h"
 #include "gofast/calibration.h"
 #include "gofast/evaluation.h"

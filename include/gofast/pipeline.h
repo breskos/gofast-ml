@@ -112,7 +112,7 @@ gf_status gf_pipeline_fit_scaler(const gf_pipeline *pipeline, const gf_text_span
 /* As above, but scale only numeric features, including missing indicators
  * and numeric parts of structured columns. Encoded text/category components
  * receive identity scaling. Feature order remains the pipeline's positional
- * order and may differ from gopher-learn's full-model feature order. */
+ * order. */
 gf_status gf_pipeline_fit_numeric_scaler(const gf_pipeline *pipeline, const gf_text_span *records,
                                           size_t record_count, size_t fields_per_record,
                                           const size_t *indices, size_t selected_count, gf_scale_method method,
@@ -120,7 +120,7 @@ gf_status gf_pipeline_fit_numeric_scaler(const gf_pipeline *pipeline, const gf_t
                                           size_t scaler_capacity, char *scratch, size_t scratch_capacity);
 /* Construct the reference model's numeric-first, encoded-text-second feature
  * order. Each output entry is an index into a positional pipeline vector;
- * within each group pipeline column order is preserved. To match a Go model,
+ * within each group pipeline column order is preserved. To group features by kind,
  * the caller must also supply columns in the same order as that model.
  * permutation has feature_count entries, and storage must not overlap. */
 gf_status gf_pipeline_reference_order(const gf_pipeline *pipeline, size_t *permutation, size_t capacity);

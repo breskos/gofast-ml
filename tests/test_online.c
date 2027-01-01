@@ -97,7 +97,7 @@ static void retrain(void) {
     double w=0,b=0,storage[20],work[128],x,y,first[2],second[2]; size_t i,slot,need,indices[10]; int kept;
     gf_dense_layer layer={1,1,&w,&b,GF_LINEAR,NULL,NULL}; gf_dense_network net={&layer,1};
     gf_sample_memory memory; gf_optimizer opt; gf_fit_report report;
-    gf_fit_config config={500,4,0,0,.03,0,0,GF_RATE_CONSTANT,42,0};
+    gf_fit_config config={500,4,0,0,.03,0,0,GF_RATE_CONSTANT,42,0,NULL};
     CHECK(gf_sample_memory_init(&memory,GF_MEMORY_WINDOW,10,1,1,storage,20,1)==GF_OK);
     CHECK(gf_online_retrain_workspace(&net,&memory,.8,4,&need)==GF_INVALID_ARGUMENT);
     for (i=0;i<10;++i) {
@@ -115,7 +115,7 @@ static void retrain_classification(void) {
     double w[]={0,0},b[]={0,0},storage[60],scratch[256],first[4],second[4],x,y[2],prediction[2];
     size_t i,slot,nd,ni,indices[80]; int kept; gf_sample_memory memory; gf_optimizer opt; gf_fit_report report;
     gf_dense_layer layer={1,2,w,b,GF_SOFTMAX,NULL,NULL}; gf_dense_network net={&layer,1};
-    gf_fit_config config={200,4,0,0,.05,0,0,GF_RATE_CONSTANT,42,0};
+    gf_fit_config config={200,4,0,0,.05,0,0,GF_RATE_CONSTANT,42,0,NULL};
     CHECK(gf_sample_memory_init(&memory,GF_MEMORY_WINDOW,20,1,2,storage,60,1)==GF_OK);
     for (i=0;i<20;++i) {
         x=i<10 ? -1 : 1; y[0]=i<10 ? 1 : 0; y[1]=1-y[0];

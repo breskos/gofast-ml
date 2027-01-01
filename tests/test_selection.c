@@ -2,6 +2,7 @@
 /* Splits, searches, permutation importance and anomaly detection. */
 #include "support.h"
 #include "gofast/anomaly.h"
+#include "gofast/persist.h"
 #include "gofast/explain.h"
 #include "gofast/split.h"
 #include "gofast/tune.h"
@@ -111,7 +112,19 @@ static void anomalies(const fixture *f) {
       CHECK_OK(gf_hst_init(&d,2,&c,st,4000,dd,4000,mm,4000)); for (i = 0; i < 10; ++i) { v[0] = i ? DBL_MAX/2 : -DBL_MAX/3; CHECK_STATUS(gf_hst_learn(&d,v,2),i < 9 ? GF_OK : GF_OVERFLOW); } }
     config.depth = 17; CHECK_BAD(gf_hst_workspace(2,&config,&nd,&ni,&nm)); CHECK_BAD(gf_hst_workspace(0,&zero,&nd,&ni,&nm)); CHECK_BAD(gf_hst_workspace(2,&zero,NULL,&ni,&nm)); CHECK_BAD(gf_hst_init(NULL,2,&zero,&s,1,NULL,1,NULL,1));
 }
+/* A detector saved after 155 records goes on like the original. */
+static void saved_detector(const fixture *f) {
+    size_t n, nd, ni, nm, i, size, written; double *x = fixture_get(f,"stream",480), *want = fixture_get(f,"stream_scores",200), s, *storage; uint32_t *dims, *mass; char *json; gf_hst d; gf_hst_config c = {7,5,40,.05,3};
+    CHECK_OK(gf_hst_workspace(2,&c,&nd,&ni,&nm)); storage = malloc(nd*sizeof(double)); dims = malloc(ni*sizeof *dims); mass = malloc(nm*sizeof *mass); CHECK(storage && dims && mass);
+    CHECK_OK(gf_hst_init(&d,2,&c,storage,nd,dims,ni,mass,nm)); for (i = 0; i < 155; ++i) CHECK_OK(gf_hst_learn(&d,x+2*i,2));
+    CHECK_OK(gf_hst_json_size(&d,&size)); json = malloc(size); CHECK(json); CHECK_OK(gf_hst_json_write(&d,json,size,&written)); CHECK(written == size);
+    memset(storage,0,nd*sizeof(double)); CHECK_OK(gf_hst_json_config(json,size,&c,&n)); CHECK(n == 2 && c.trees == 7);
+    for (i = 0; i < size; i += 7) CHECK(gf_hst_json_read(json,i,&d,storage,nd,dims,ni,mass,nm) != GF_OK);
+    CHECK_OK(gf_hst_json_read(json,size,&d,storage,nd,dims,ni,mass,nm));
+    for (i = 155; i < 240; ++i) { CHECK_OK(gf_hst_score(&d,x+2*i,2,&s)); CHECK(s == want[i-40]); CHECK_OK(gf_hst_learn(&d,x+2*i,2)); }
+    free(json); free(storage); free(dims); free(mass);
+}
 int main(void) {
     fixture f = fixture_open("tests/fixtures/selection.txt");
-    splits(&f); importance(&f); anomalies(&f); searches(&f); fixture_close(&f); puts("selection tests passed"); return 0;
+    splits(&f); importance(&f); anomalies(&f); saved_detector(&f); searches(&f); fixture_close(&f); puts("selection tests passed"); return 0;
 }
