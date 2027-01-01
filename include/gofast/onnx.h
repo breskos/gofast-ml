@@ -14,7 +14,7 @@ extern "C" {
  * preprocessing, dropout and batch-normalization are not included. Output
  * bytes are binary and are not NUL-terminated. Float values must be finite
  * and representable as binary32. All model and output storage is distinct.
- * The result has not yet been validated against ONNX runtimes. */
+ * Checked in ONNX Runtime, see tools/onnxruntime. */
 gf_status gf_onnx_dense_size(const gf_dense_network *network, size_t *bytes);
 gf_status gf_onnx_dense_write(const gf_dense_network *network, void *output,
                                 size_t capacity, size_t *bytes_written);
@@ -44,7 +44,7 @@ gf_status gf_onnx_batch_network_write(const gf_batch_network *network,
  * set splits, labels, preprocessing and probability conversion are omitted.
  * Coefficients and thresholds must fit float32. Float32 rounding can alter
  * branch decisions near thresholds. No allocation; input/output are distinct.
- * The result has not yet been validated against ONNX runtimes. */
+ * Checked in ONNX Runtime, see tools/onnxruntime. */
 gf_status gf_onnx_gbdt_size(const gf_gbdt *model, size_t *bytes);
 gf_status gf_onnx_gbdt_write(const gf_gbdt *model, void *output, size_t capacity, size_t *bytes_written);
 /* Classification variant adds probability conversion and an ArgMax label

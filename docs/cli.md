@@ -23,7 +23,7 @@ gofast serve orders.gf
 | Command | Purpose |
 | --- | --- |
 | `auto <data.csv> -target <column>` | compares encodings and models, saves the best fit |
-| `train <data.csv> -target <column>` | trains one kind of model (`-learner linear`, `trees` or `network`) and measures it on held-out rows |
+| `train <data.csv> -target <column>` | trains one kind of model (`-learner linear`, `trees`, `network` or `forest`) and measures it on held-out rows |
 | `evaluate <model.gf> <data.csv>` | measures a model on labeled data |
 | `predict <model.gf> <data.csv>` | writes predictions, class probabilities and intervals as CSV |
 | `explain <model.gf> <record.json>` | shows what every column contributed to a prediction |
@@ -61,12 +61,14 @@ curl -d '{"plan": "Basic", "age": 41}' http://127.0.0.1:8080/predict
 | `POST /observe`, `POST /forecast` | models with earlier values: known rows, and predictions that build on each other |
 | `GET /model`, `GET /stats`, `GET /health` | the columns, counters, and `ok` |
 
-With `-learn`, a network keeps learning from feedback: a shadow copy trains with replayed samples and goes live only if it does as well as the live one on a rolling holdout. `-save` writes every version to a model file and `-state` keeps pending predictions and replay across restarts. `-anomaly 0.01` flags about this share of the records as unusual.
+`train -learner forest` reads the rows once in their order and reports how well each was predicted before it was learned. Such a forest finds changes of the data itself and replaces its trees.
+
+With `-learn`, a network or a forest keeps learning from feedback: a shadow copy trains, a network with replayed samples, and goes live only if it does as well as the live one on a rolling holdout. `-save` writes every version to a model file and `-state` keeps pending predictions and replay across restarts. `-anomaly 0.01` flags about this share of the records as unusual.
 
 The server takes one request at a time, up to 8 MB, and closes the connection after the answer. It has no encryption and no login: it listens on 127.0.0.1 by default, and anything beyond that belongs behind a proxy.
 
 ## Limits
 
 - Models are files of gofast-ml ([format](auto-model.md)); they are not JSON.
-- `serve -learn` works with a single network, not with trees, linear models, ensembles or time series.
+- `serve -learn` works with a single network or a forest, not with boosted trees, linear models, ensembles or time series.
 - Files are read into memory as a whole.

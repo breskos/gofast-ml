@@ -17,6 +17,8 @@ Verified:
 - Evaluation: confusion matrix, precision, recall, F1, balanced accuracy, ROC-AUC, log loss, Brier score, reliability, RMSE, MAE and R²
 - Platt and isotonic calibration, and decision thresholds for a goal such as at most 5 % false alarms
 - Stratified splits and folds, cross-validated search for linear models, and permutation feature importance
+- Values hidden in text: the kind of a column and the features of dates, durations, prices, units, lists, coordinates, levels, emails, URLs, IP addresses, phone numbers and postal codes, over more than 16000 values
+- Online networks that learn from a stream: predicted before learned, with a window or reservoir of samples, drift detection, retraining and a file that goes on where it stopped
 - Online trees: Hoeffding trees and adaptive random forests that learn one sample at a time with bounded memory and replace a tree after a drift, with drift detection by ADWIN and Page-Hinkley
 - Anomaly detection in a stream: Half-Space Trees that learn one record at a time with bounded memory
 - A production online learning service for networks and forests: delayed feedback and corrections by event ID, experience replay, outlier filter, drift reaction, exploration, guardrail with automatic rollback, version history and saved state
@@ -24,17 +26,13 @@ Verified:
 Tested on data with a known structure and by round trips, without reference results:
 
 - Automatic model choice from raw records or numbers: the kind of every column is detected, encodings are compared, and linear models, trees, networks and their ensembles compete on the same folds, with missing values, categories, class weights for a rare class, folds in time order, lags, tuning, calibration, intervals and a decision threshold; the best fit for accuracy, size, speed or simplicity wins
-- Shapley values for any chosen model, and files that hold a model with its whole preprocessing
-- ONNX: export of single learners and chosen models, import of tabular models in the form that converters for PyTorch, scikit-learn, LightGBM and XGBoost write
+- Online forests on raw records: trained on a file, they go on learning record by record, in a program or behind the HTTP server
+- Shapley values for any chosen model, and files that hold a model of any kind with its whole preprocessing
+- Time series features, forecasts that feed themselves, and quantile intervals
+- CSV and LIBSVM loaders, encoders with Unicode, and JSON files for networks, trees, classic models, scalers and optimizers, read with tens of thousands of damaged documents
+- ONNX: export of single learners and chosen models, import of tabular models in the form that converters for PyTorch, scikit-learn, LightGBM and XGBoost write; every kind of exported model is run in ONNX Runtime
 - A training doctor for networks, and repeated training that keeps the best
 - The [`gofast` command](docs/cli.md): automatic choice, training, evaluation, prediction and explanations on CSV files, an HTTP server that can keep learning, a stream comparison and HTML reports
-
-Implemented, but only partly tested:
-
-- Online learning steps with prequential evaluation and sample memory
-- Raw records: CSV and LIBSVM, dates, durations, units, coordinates, IP addresses and levels hidden in text, encoders with Unicode, and a pipeline from records to predictions
-- Time series features and quantile intervals
-- JSON persistence for models, scalers and optimizers, and float32 networks in the `GLN1` format
 
 ## Install
 
@@ -121,7 +119,7 @@ int classify(const void *model, size_t size, const float input[2], size_t *label
 }
 ```
 
-The embedded profile still needs the memory and math functions of the C library. `make embedded-size` compiles it for a Cortex-M4 and prints the code size of every module: 2 KB for the module above, 260 KB for everything. It has not run on a microcontroller yet.
+The embedded profile still needs the memory and math functions of the C library. `make embedded-size` compiles it for a Cortex-M4 and prints the code size of every module: 2 KB for the module above, 280 KB for everything. `make device` trains and runs models on an emulated Cortex-M4F with 4 MB of memory and compares the results with the same program on your computer. Measurements on a real board are still missing.
 
 ## Headers
 
@@ -139,7 +137,7 @@ The embedded profile still needs the memory and math functions of the C library.
 | [`explain.h`](include/gofast/explain.h), [`interval.h`](include/gofast/interval.h) | Permutation feature importance, prediction intervals |
 | [`hoeffding.h`](include/gofast/hoeffding.h) | Decision trees and adaptive random forests that learn from a stream |
 | [`drift.h`](include/gofast/drift.h), [`anomaly.h`](include/gofast/anomaly.h) | Concept drift detection, anomaly detection with Half-Space Trees |
-| [`online.h`](include/gofast/online.h), [`event.h`](include/gofast/event.h), [`service.h`](include/gofast/service.h) | Online learning, delayed feedback, replay, guardrails and rollback |
+| [`online_learner.h`](include/gofast/online_learner.h), [`online.h`](include/gofast/online.h), [`event.h`](include/gofast/event.h), [`service.h`](include/gofast/service.h) | Online learning, delayed feedback, replay, guardrails and rollback |
 | [`series.h`](include/gofast/series.h) | Time series features and forecasts |
 | [`csv.h`](include/gofast/csv.h), [`parse.h`](include/gofast/parse.h), [`encoder.h`](include/gofast/encoder.h), [`scaler.h`](include/gofast/scaler.h) | Loaders, encoders and scaling |
 | [`formatted.h`](include/gofast/formatted.h), [`datetime.h`](include/gofast/datetime.h), [`ordinal.h`](include/gofast/ordinal.h), [`ip.h`](include/gofast/ip.h), [`structured.h`](include/gofast/structured.h) | Values hidden in text |
@@ -151,8 +149,9 @@ The embedded profile still needs the memory and math functions of the C library.
 
 - [The `gofast` command](docs/cli.md)
 - [Implementation status](docs/implementation-status.md): what is verified, what is missing, quality gates
+- [Comparison with gopher-learn](docs/reference-releases.md)
 - [Reference data](tests/fixtures/README.md): where the expected results of the tests come from
-- File formats: [events](docs/event-state.md), [raw linear models](docs/raw-linear-state.md), [raw logistic models](docs/raw-logistic-state.md), [raw models](docs/model-json.md), [chosen models](docs/auto-model.md), [ONNX](docs/onnx-import.md)
+- File formats: [events](docs/event-state.md), [models, pipelines and online learners](docs/model-files.md), [chosen models](docs/auto-model.md), [ONNX](docs/onnx-import.md)
 - Examples: [online service](examples/online_service.c), [raw records](examples/raw_records.c); build them with `make examples`
 - [Contributing](CONTRIBUTING.md), [changelog](CHANGELOG.md), [security policy](SECURITY.md)
 

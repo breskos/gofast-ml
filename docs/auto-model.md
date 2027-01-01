@@ -13,6 +13,7 @@ Sizes are unsigned 64-bit numbers, flags and enumerations one byte, node fields 
 | linear | weights by class, biases |
 | trees | base, loss, quantile, best loss, number of trees; per tree the counts, nodes and category codes |
 | network | number of layers; per layer outputs, activation, normalization flag, gain and shift, weights, biases |
+| forest | settings, counters, random stream; per member its errors, tree, background tree and drift detectors ([details](model-files.md)) |
 | with several members | stacking flag, then the weights of the vote or the coefficients of the stack |
 | end | calibration, threshold, interval |
 

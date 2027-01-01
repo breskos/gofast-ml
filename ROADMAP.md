@@ -25,19 +25,19 @@ What exists of the features of each gopher-learn release is in [docs/reference-r
 ## v0.1.0 — Foundation
 
 - Random streams, classic models, metrics, calibration, boosted trees, networks, splits and half-space trees equal to the reference: done
-- Reference tests for online learning steps, time series, encoders, parsers, schemas, pipelines, persistence and ONNX export
-- At least 99 % line coverage with meaningful assertions, and fuzz tests for every reader
+- Reference tests for online learning, column kinds and values: done
+- At least 99 % line coverage with meaningful assertions, and damaged input for every reader: done
 - CI on Linux and macOS with GCC and Clang, for both build profiles
 
 ## v0.2.0 — Networks and their files
 
 - An epoch loop for batch-normalized networks: done
 - The complete state of a training run in files
-- Files for every kind of model on raw records
+- Files for every kind of model on raw records: done
 
 ## v0.3.0 — Trees, in batches and online
 
-- Boosted trees with every option on raw records, and in model files
+- Boosted trees in model files: done; with every option on raw records
 - Hoeffding trees with linear leaves, and forests that save in every state: done
 
 ## v0.4.0 — Automatic model choice and ensembles
@@ -55,17 +55,18 @@ What exists of the features of each gopher-learn release is in [docs/reference-r
 
 - Contributions and intervals for models on raw records: done
 - ONNX import of the documented subset: done
-- Exported models checked in ONNX Runtime
+- Exported models checked in ONNX Runtime: done in CI
 
 ## v0.7.0 — Command line and tools
 
 - Train, evaluate, predict and serve from the command line: done
 - HTML report, training doctor and stream simulator: done
-- Online forests on raw records, for `train` and `serve -learn`
+- Online forests on raw records, for `train` and `serve -learn`: done
+- Settings of the learners, losses, monotone columns and hand-made lags for `train`; several requests at a time
 
 ## v0.8.0 — Embedded systems
 
-- Builds and tests on real toolchains and devices
+- A build with the Arm toolchain that runs on an emulated Cortex-M4F: done
 - Code size per module, and benchmarks of training and prediction: done
 - Measured latency and memory on a device
 

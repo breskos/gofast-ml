@@ -12,6 +12,11 @@ The first version, in development, on the way to the feature set of gopher-learn
 - **Automatic model choice, `gofast/auto_fit.h`:** `gf_auto_fit` compares linear models, boosted trees and networks of several sizes, votes and stacks on the same folds and trains the winner on all rows. Preprocessing is fitted inside each fold, successive halving saves time on large tables, a rare class adds candidates with balanced weights, and probabilities are calibrated on out-of-fold predictions. All memory is one block of the caller.
 - **Tuning, intervals, lags, explanations and files for chosen models:** settings around the winner are tried and adopted only if clearly better, values get an interval from out-of-fold errors, `linear-lags` and `trees-lags` use earlier values, `gf_auto_explain` gives Shapley values and `gf_auto_model_write` saves a model in [one file](docs/auto-model.md).
 - **Models on raw records, `gofast/records.h`:** `gf_records_fit` detects the kind of every column, leaves out IDs, compares encodings, orders folds by a date column and builds lags per series. The model takes raw records, explains itself, measures the importance of its columns and saves its whole preprocessing.
+- **Online forests on raw records:** `config.search.forest` trains an adaptive random forest in the order of the records, `gf_records_learn` predicts a record and then learns it, and its file keeps the whole state. `gofast train -learner forest` trains one, `serve -learn` lets it learn from feedback and `stream` uses it.
+- **Online learner, `gofast/online_learner.h`:** a network with sample memory, drift detection, retraining and a file that continues a run to the last bit.
+- **One [file](docs/model-files.md) for raw-record models of every kind,** `gf_raw_model_write`, and for pipelines alone.
+- **More dates:** month names, two-digit years, year and month, AM and PM, one-digit hours, GMT and offsets without a colon.
+- **Checks in ONNX Runtime and on an emulated Cortex-M4F,** `make onnx-models` and `make device`.
 - **The [`gofast` command](docs/cli.md):** `auto`, `train`, `evaluate`, `predict`, `explain`, `doctor`, `export`, `import`, `serve`, `stream`, `datasets` and `try`, with HTML reports.
 - **ONNX import, `gf_onnx_read`:** [tabular models](docs/onnx-import.md) of other tools, with their scaling folded in; other graphs are refused with a reason. `gf_onnx_auto_write` exports chosen models.
 - **Training doctor and repeated training, `gofast/doctor.h`.**
@@ -28,14 +33,18 @@ The first version, in development, on the way to the feature set of gopher-learn
 - **Dropout takes a `gf_random`** instead of a `uint64_t` state and draws layer by layer for the whole batch, without extra memory.
 - **The library is built without fused multiply-add,** so results do not depend on the CPU.
 - **The build files discover sources and tests;** helper programs are written in C.
+- **Training that diverges** after a good epoch keeps the best weights and reports `GF_FIT_DIVERGED` instead of an error.
 
 ### Fixed
+- **Numbers in hexadecimal notation** such as `0x10` are text, not numbers.
+- **Numbers with mixed units** no longer read a dot as a separator of thousands because a unit is large.
 - **Boosted trees** round gradients to float32 and can split a node that holds one value besides missing ones.
 - **`gf_random_split`** always leaves a row on each side instead of failing.
 - **The cross-validated log loss** limits probabilities at 1e-15.
 
 ### Removed
-- **Interchange with gopher-learn:** the optimizer files for it are gone, and model files are a format of gofast-ml (`gf_raw_model_json_*`).
+- **Interchange with gopher-learn:** the optimizer files for it are gone, and model files are formats of gofast-ml.
+- **The binary files for linear and logistic raw models and the JSON for numeric raw models;** the new file covers every kind.
 
 ### Tests
-- Line coverage is 70.60 % (from 17.51 %): 19 configurations of boosted trees, 13 training runs of networks, classic models, calibration, metrics, losses, searches, anomaly detection, online trees, the service, automatic choice, ONNX files and damaged input. `make check-cli` runs the command end to end.
+- Line coverage is 99.37 % (from 17.51 %): column kinds and values, online networks, 19 configurations of boosted trees, 13 training runs of networks, classic models, calibration, metrics, losses, searches, anomaly detection, online trees, the service, automatic choice, ONNX files and damaged input. `make check-cli` runs the command end to end.
