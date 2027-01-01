@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Replays a stream and compares three ways to keep a model up to date. */
 #include "cli.h"
-#include "gofast/hoeffding.h"
 #include <math.h>
 typedef struct { gf_records_model model; void *memory; double *scratch, *scores; size_t n; } trained;
 static void drop(trained *t) { free(t->memory); free(t->scratch); free(t->scores); memset(t, 0, sizeof *t); }
@@ -14,7 +13,7 @@ static int same_label(gf_label a, gf_text_span b) { while (b.length && *b.data =
 int command_stream(int argc, char **argv) {
     const char *path, *target = NULL, *task = "auto", *comma = ",", *concept_name = "concept", *report = NULL; list ignore = {{0},0}; size_t warmup = 1000, window = 1000, retrain = 1000, seed = 1; const option o[] = {{"target",'s',&target,"column to predict (required)"},{"task",'s',&task,"classification, regression or auto"},{"ignore",'l',&ignore,"columns that are not inputs"},{"concept",'s',&concept_name,"column of the true concept, which marks the drifts; - for none"},{"warmup",'z',&warmup,"first rows that every model trains on (1000)"},{"window",'z',&window,"rows per point of the curve (1000)"},{"retrain",'z',&retrain,"how often, and on how many rows, to train anew (1000)"},{"report",'s',&report,"write an HTML report"},{"seed",'z',&seed,"random seed (1)"},{"comma",'s',&comma,"field delimiter"}};
     static const char *const names[] = {"static","retrain","forest"}; csv_table t; gf_records_config c; trained first, current; size_t concept, i, k, nt = 0, rows, points, marks = 0, replaced_rows = 0; double *hits[3], *curve[3], *x, *mark, total[3] = {0,0,0}, start = seconds(); size_t *replaced; char *text; int regression, retrained = 0, status = parse_args(argc, argv, o, sizeof o/sizeof *o, "stream <data.csv> -target <column> [options]", &path, 1);
-    gf_hoeffding_forest forest; gf_hoeffding_forest_config fc; gf_hoeffding_member *members; gf_hoeffding_storage store; size_t member_count, width; double *features, *z, *output; const gf_auto_member *e;
+    gf_hoeffding_forest_config online; trained forest;
     if (status) return status == -2 ? 0 : 2;
     if (!target) return fail("-target is required");
     if (read_csv(path, *comma, &t)) return 2;
@@ -25,20 +24,14 @@ int command_stream(int argc, char **argv) {
     if (!strcmp(task, "regression")) c.task = GF_RECORDS_REGRESSION; else if (!strcmp(task, "classification")) c.task = GF_RECORDS_CLASSIFICATION; else if (strcmp(task, "auto")) return fail("unknown task \"%s\"", task);
     if (train(&t, 0, warmup, &c, &first)) return 2;
     regression = !first.model.label_count; c.task = regression ? GF_RECORDS_REGRESSION : GF_RECORDS_CLASSIFICATION; memset(&current, 0, sizeof current);
-    /* the forest sees the columns as the first model encodes them */
-    e = &first.model.model.members[0]; width = e->width; memset(&fc, 0, sizeof fc); fc.tree.task = regression ? GF_HOEFFDING_REGRESSION : GF_HOEFFDING_CLASSIFICATION; fc.tree.features = width; fc.tree.classes = first.model.label_count; fc.seed = seed; fc.tree.max_leaves = 200; memset(&store, 0, sizeof store); if (gf_hoeffding_forest_requirements(&fc, &member_count, &store) != GF_OK) return fail("the forest cannot be built on %zu features", width);
-    members = need(member_count, sizeof *members); store.nodes = need(store.node_count, sizeof *store.nodes); store.leaves = need(store.leaf_count, sizeof *store.leaves); store.histograms = need(store.histogram_count, sizeof *store.histograms); store.doubles = need(store.double_count, sizeof *store.doubles); store.indices = need(store.index_count, sizeof *store.indices); if (gf_hoeffding_forest_init(&forest, &fc, members, member_count, &store) != GF_OK) return fail("the forest cannot be built");
-    features = need(first.model.model.features, sizeof *features); z = need(width, sizeof *z); output = need(first.model.label_count+1, sizeof *output);
+    { gf_records_config f = c; memset(&online, 0, sizeof online); online.seed = seed; f.search.forest = &online; if (train(&t, 0, warmup, &f, &forest)) return 2; }
     for (i = 0; i < t.rows; ++i) { size_t s = gf_records_text_scratch(t.cells+i*t.fields, t.fields); if (s > nt) nt = s; } text = need(nt, 1); rows = t.rows-warmup; replaced = need(rows, sizeof *replaced); for (k = 0; k < 3; ++k) hits[k] = need(rows, sizeof(double));
-    for (i = 0; i < t.rows; ++i) {
-        const gf_text_span *cells = t.cells+i*t.fields; double y; int known = gf_records_target(&first.model, cells, t.fields, &y) == GF_OK, usable, label = -1; size_t h = i-warmup, gone = 0; gf_records_prediction p; double truth = NAN; if (regression) { if (!known) return fail("row %zu has no valid target", i+1); truth = y; }
-        usable = gf_records_features(&first.model, NULL, cells, t.fields, features, first.model.model.features, first.scratch, first.n, text, nt) == GF_OK && gf_auto_member_encode(e, features, first.model.model.features, z, width) == GF_OK;
-        for (k = 0; k < width; ++k) if (!isfinite(z[k])) z[k] = 0;
-        if (usable && known) { size_t best = 0, outputs = regression ? 1 : first.model.label_count; if (gf_hoeffding_forest_learn(&forest, z, width, regression ? 0 : (size_t)y, regression ? y : 0, 1, output, outputs, &gone) != GF_OK) return fail("row %zu: the forest cannot learn it", i+1); for (k = 1; k < outputs; ++k) if (output[k] > output[best]) best = k; label = (int)best; }
-        if (i < warmup) continue;
+    for (i = warmup; i < t.rows; ++i) {
+        const gf_text_span *cells = t.cells+i*t.fields; double y; int known = gf_records_target(&first.model, cells, t.fields, &y) == GF_OK, learned; size_t h = i-warmup, gone = 0; gf_records_prediction p; double truth = NAN; if (regression) { if (!known) return fail("row %zu has no valid target", i+1); truth = y; }
+        learned = gf_records_learn(&forest.model, NULL, cells, t.fields, 1, forest.scores, regression ? 1 : forest.model.label_count, &p, &gone, forest.scratch, forest.n, text, nt) == GF_OK;
+        hits[2][h] = learned ? regression ? fabs(p.value-truth) : same_label(p.label, cells[first.model.target]) : regression ? NAN : 0;
         if (h && h%retrain == 0) { trained next; if (train(&t, i-retrain, retrain, &c, &next) == 0) { drop(&current); current = next; retrained = 1; } }
         if (gone) replaced[replaced_rows++] = i;
-        hits[2][h] = regression ? usable ? fabs(output[0]-truth) : NAN : label >= 0 && (size_t)label == (size_t)y;
         hits[0][h] = predict(&first, cells, text, nt, &p) ? regression ? fabs(p.value-truth) : same_label(p.label, cells[first.model.target]) : regression ? NAN : 0;
         hits[1][h] = predict(retrained ? &current : &first, cells, text, nt, &p) ? regression ? fabs(p.value-truth) : same_label(p.label, cells[first.model.target]) : regression ? NAN : 0;
     }
@@ -49,5 +42,5 @@ int command_stream(int argc, char **argv) {
     printf("\nover the %zu rows after the warm-up:", rows); for (k = 0; k < 3; ++k) { size_t n = 0; for (i = 0; i < rows; ++i) if (!isnan(hits[k][i])) { total[k] += hits[k][i]; ++n; } total[k] = n ? total[k]/(double)n : NAN; printf(" %s %.4f", names[k], total[k]); } printf(" (%.1f s)\nforest: trees replaced at %zu rows\n", seconds()-start, replaced_rows);
     for (k = 0; k < marks; ++k) { for (i = 0; i < replaced_rows && (double)replaced[i] < mark[k]; ++i) {} if (i < replaced_rows && (k+1 == marks || (double)replaced[i] < mark[k+1])) printf("  the change at row %.0f: first replaced %.0f rows later\n", mark[k]+1, (double)replaced[i]-mark[k]); else printf("  the change at row %.0f: no tree replaced\n", mark[k]+1); }
     if (report) { buffer b = {NULL,0,0}; line lines[3]; char sub[200]; for (k = 0; k < 3; ++k) { lines[k].name = names[k]; lines[k].values = curve[k]; } snprintf(sub, sizeof sub, "%zu rows; %s of %s: static %.4f, retrain %.4f, forest %.4f", t.rows, regression ? "mean absolute error" : "accuracy", target, total[0], total[1], total[2]); page_begin(&b, path, sub); chart_lines(&b, regression ? "Mean absolute error over the stream" : "Accuracy over the stream", "row; dashed lines mark a change of the concept", x, lines, 3, points, mark, marks); page_end(&b); if (write_all(report, b.text, b.length)) return 2; printf("wrote the report %s\n", report); free(b.text); }
-    drop(&first); drop(&current); for (k = 0; k < 3; ++k) { free(hits[k]); free(curve[k]); } free(members); free(store.nodes); free(store.leaves); free(store.histograms); free(store.doubles); free(store.indices); free(features); free(z); free(output); free(text); free(replaced); free(mark); free(x); free_table(&t); return 0;
+    drop(&first); drop(&current); drop(&forest); for (k = 0; k < 3; ++k) { free(hits[k]); free(curve[k]); } free(text); free(replaced); free(mark); free(x); free_table(&t); return 0;
 }

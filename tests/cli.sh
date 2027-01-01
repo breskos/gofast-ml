@@ -32,7 +32,11 @@ refuses "only models on numbers" export orders.gf
 "$gofast" try smart-meter -rows 1000 -save meter.csv -out meter.gf -learners linear -quick -trials 0 >out 2>&1; has out "linear-lags"
 "$gofast" predict meter.gf meter.csv -history meter.csv -keep=false >out; has out "prediction,low,high"
 "$gofast" try drift -rows 3000 -save drift.csv -out drift.gf -learners linear -quick -trials 0 >out 2>&1
-"$gofast" stream drift.csv -target label -warmup 500 -window 500 -retrain 500 -report stream.html >out; has out "the concept changes at row 1501"; has stream.html "<svg"
+"$gofast" stream drift.csv -target label -warmup 500 -window 500 -retrain 500 -report stream.html >out; has out "the concept changes at row 1501"; has stream.html "<svg"; has out "forest: trees replaced at"
+"$gofast" train drift.csv -target label -ignore concept -learner forest -out forest.gf >out 2>&1; has out "chose forest"; has out "held out"
+"$gofast" evaluate forest.gf drift.csv >out; has out "accuracy"; "$gofast" predict forest.gf drift.csv >out; has out "prediction"
+refuses "does not compete" auto drift.csv -target label -learners trees,forest
+refuses "cannot be exported" export forest.gf
 
 # errors name their place and leave status 2
 refuses "unknown command" fly
@@ -68,6 +72,14 @@ curl -s -o out -w '%{http_code}' -H 'Content-Length: 99999999999' -d 'x' "$url/p
 curl -s "$url/stats" >out; has out '"feedback": 1'
 stop; [ -s state.bin ] || fail "no state was saved"
 start net.gf -learn -state state.bin; has log "continued with the state"; stop
+start forest.gf -learn -save grown.gf -state grown.bin -holdout 40
+curl -s "$url/model" >out; has out '"learner": "forest"'
+i=1; while [ $i -le 150 ]; do curl -s -d '{"a": 0.9, "b": 0.1, "c": 0.5}' "$url/predict" >out; has out "\"id\": \"$i\""; curl -s -d "{\"id\": $i, \"label\": \"up\"}" "$url/feedback" >out; has out '"accepted": true'; i=$((i+1)); done
+curl -s "$url/stats" >out; has out '"trees_replaced"'; has out '"feedback": 150'; if grep -q '"published": 0' out; then fail "the forest published no version"; fi
+stop; [ -s grown.gf ] || fail "the grown forest was not saved"
+"$gofast" evaluate grown.gf drift.csv >out; has out "accuracy"
+start grown.gf -learn -state grown.bin; has log "continued with the state"; stop
+"$gofast" train spirals.csv -target arm -learner linear -out fixed.gf >out 2>&1; refuses "needs a network or a forest" serve fixed.gf -learn
 start meter.gf -history meter.csv
 curl -s -d '{"records": [{"timestamp": 1770825600}, {"timestamp": 1770829200}]}' "$url/forecast" >out; has out '"predictions"'
 curl -s -d '{"timestamp": 1770825600, "load": 5.5}' "$url/observe" >out; has out '"added": 1'

@@ -5,6 +5,7 @@
 #include "gofast/calibration.h"
 #include "gofast/ensemble.h"
 #include "gofast/gbdt.h"
+#include "gofast/hoeffding.h"
 #include "gofast/nn.h"
 #ifdef __cplusplus
 extern "C" {
@@ -32,7 +33,7 @@ typedef struct {
      * on, such as lags of the target, belong to linear-lags and trees-lags. */
     size_t base_features;
 } gf_auto_data;
-typedef enum { GF_AUTO_LINEAR, GF_AUTO_TREES, GF_AUTO_NETWORK, GF_AUTO_COMBINED } gf_auto_learner;
+typedef enum { GF_AUTO_LINEAR, GF_AUTO_TREES, GF_AUTO_NETWORK, GF_AUTO_COMBINED, GF_AUTO_FOREST } gf_auto_learner;
 /* DEFAULT is accuracy, balanced accuracy for a rare class, RMSE for values and
  * MAE for values with outliers. */
 typedef enum { GF_AUTO_SCORE_DEFAULT, GF_AUTO_SCORE_ACCURACY, GF_AUTO_SCORE_BALANCED_ACCURACY, GF_AUTO_SCORE_LOG_LOSS,
@@ -53,6 +54,13 @@ typedef struct {
     double interval_low, interval_high; /* quantiles of the interval (0.1, 0.9) */
     int probe;                        /* only the linear model and the small trees */
     int compare_only;                 /* stop after the choice, without a model */
+    /* When set, no candidates compete: an adaptive random forest learns the rows
+     * once, in time order or else in the order given, and goes on learning with
+     * gf_auto_learn. Task, features and classes are filled in, as are zero
+     * values; max_leaves is then 200. Every row is predicted before it is
+     * learned; the report has the score of these predictions in folds blocks
+     * after the first one. Calibration and intervals are left out. */
+    const gf_hoeffding_forest_config *forest;
     /* Optional clock in seconds. Without it the latency is estimated from the
      * number of operations, and equal seeds give equal choices. */
     double (*clock)(void *user);
@@ -95,6 +103,7 @@ typedef struct {
     const double *average; /* of the encoded features, for explanations */
     const double *weights, *biases;
     gf_gbdt trees; gf_dense_network network;
+    gf_hoeffding_forest *forest;      /* changed by gf_auto_learn only */
     double target_mean, target_scale;
 } gf_auto_member;
 /* The model points into the memory given to gf_auto_fit. Do not modify it. */
@@ -119,6 +128,12 @@ gf_status gf_auto_fit(const gf_auto_data *data, const gf_auto_config *config, vo
  * class; for regression scores receives the value and label may be NULL. */
 gf_status gf_auto_predict(const gf_auto_model *model, const double *input, size_t input_count,
                           double *scores, size_t score_count, size_t *label, double *scratch, size_t scratch_count);
+/* One more record for a model with a forest: predicts as gf_auto_predict does,
+ * then learns the target, a class index or value. weight is positive. replaced
+ * may be NULL and receives the number of trees replaced after a drift.
+ * GF_INVALID_ARGUMENT for models without a forest. */
+gf_status gf_auto_learn(gf_auto_model *model, const double *input, size_t input_count, double target, double weight,
+                        double *scores, size_t score_count, size_t *label, size_t *replaced, double *scratch, size_t scratch_count);
 /* Shapley values of groups of columns for one prediction: the share of every
  * group in the difference to the base, the prediction with every column at its
  * average. The scale is the value, or the probability of class label.

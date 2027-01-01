@@ -42,7 +42,8 @@ static void walk_network(gf_archive *a, gf_dense_network *net, size_t width, siz
 }
 static size_t walk_member(gf_archive *a, gf_auto_member *m, size_t features, size_t classes) {
     int learner = (int)m->learner; size_t k = classes ? classes : 1, scratch;
-    gf_archive_int(a, &learner, GF_AUTO_NETWORK); m->learner = (gf_auto_learner)learner; gf_archive_int(a, &m->native, 1); gf_archive_size(a, &m->inputs, features); gf_archive_size(a, &m->width, LIMIT); if (!m->inputs || !m->width) gf_archive_fail(a, GF_INVALID_FORMAT);
+    gf_archive_int(a, &learner, GF_AUTO_FOREST); if (learner == GF_AUTO_COMBINED) gf_archive_fail(a, GF_INVALID_FORMAT);
+    m->learner = (gf_auto_learner)learner; gf_archive_int(a, &m->native, 1); gf_archive_size(a, &m->inputs, features); gf_archive_size(a, &m->width, LIMIT); if (!m->inputs || !m->width) gf_archive_fail(a, GF_INVALID_FORMAT);
     if (m->native) { if (m->width != m->inputs || m->learner != GF_AUTO_TREES) gf_archive_fail(a, GF_INVALID_FORMAT); }
     else {
         size_t f, width = 0; gf_archive_doubles(a, &m->fill, m->inputs, 0); gf_archive_doubles(a, &m->mean, m->inputs, 0); gf_archive_doubles(a, &m->factor, m->inputs, 0); gf_archive_sizes(a, &m->codes, m->inputs, 255); gf_archive_bytes(a, &m->indicator, m->inputs);
@@ -51,6 +52,7 @@ static size_t walk_member(gf_archive *a, gf_auto_member *m, size_t features, siz
     gf_archive_doubles(a, &m->average, m->width, 1); gf_archive_double(a, &m->target_mean); gf_archive_double(a, &m->target_scale); scratch = m->width;
     if (m->learner == GF_AUTO_LINEAR) { gf_archive_doubles(a, &m->weights, product(a, m->width, k), 0); gf_archive_doubles(a, &m->biases, k, 0); }
     else if (m->learner == GF_AUTO_TREES) walk_trees(a, &m->trees, m->width, classes);
+    else if (m->learner == GF_AUTO_FOREST) { gf_auto_forest_walk(a, &m->forest, m->width, classes); scratch += k; }
     else walk_network(a, &m->network, m->width, k, &scratch);
     return scratch;
 }

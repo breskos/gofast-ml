@@ -218,7 +218,7 @@ static gf_status choose_encodings(state *s, gf_records_encoding *chosen, gf_reco
     TOP(y, n); for (i = 0; i < n; ++i) y[i] = s->targets[pick[i]];
     if (s->weights) { TOP(w, n); for (i = 0; i < n; ++i) w[i] = s->weights[pick[i]]; }
     if (s->times) { TOP(t, n); for (i = 0; i < n; ++i) t[i] = s->times[pick[i]]; }
-    c.probe = c.compare_only = 1; c.without_networks = c.without_ensembles = 1; c.without_linear = c.without_trees = 0; c.threshold = NULL; c.max_model_bytes = 0; c.max_latency_seconds = 0; c.clock = NULL;
+    c.probe = c.compare_only = 1; c.without_networks = c.without_ensembles = 1; c.without_linear = c.without_trees = 0; c.threshold = NULL; c.forest = NULL; c.max_model_bytes = 0; c.max_latency_seconds = 0; c.clock = NULL;
     low = a->low; high = a->high;
     for (pass = 0; pass < 2; ++pass) for (f = 0; f < s->d->fields; ++f) { /* numbers last */
         profile *p = &s->profiles[f]; gf_records_column *r = &s->r->columns[f]; size_t best = NONE, narrow; double band; int maximize = 0;
@@ -314,7 +314,8 @@ static gf_status fit(state *s, gf_records_model *m) {
     TRY(season(s)); r->time_field = s->time;
     for (f = 0; f < d->fields; ++f) { const profile *p = &s->profiles[f]; size_t o, widest = 0; if (!p->input) continue; ++r->inputs; chosen[f] = p->options[0]; for (o = 0; o < p->option_count; ++o) { size_t w = option_width(s, p, &r->columns[f], p->options[o]); if (w > widest) widest = w; } width += widest; }
     if (!r->inputs) return GF_DIMENSION_MISMATCH;
-    width += 2*(s->lag_count+1); TRY(gf_auto_memory_bound(d->rows, width, s->classes ? s->classes : 1, 1, s->times != NULL, &bound));
+    width += 2*(s->lag_count+1); if (s->c->search.forest) TRY(gf_auto_forest_bound(d->rows, width, s->classes, s->c->search.forest, &bound)); else bound = 0;
+    if (!s->c->search.forest || !s->c->without_encoding_search) { size_t search; TRY(gf_auto_memory_bound(d->rows, width, s->classes ? s->classes : 1, 1, s->times != NULL, &search)); if (search > bound) bound = search; }
     need = bound+d->rows*(width+8)*8+temporary(d->rows, largest)+4*total+65536; /* on top of what is in use */
     if (a->high-a->low < need) { r->needed = s->bytes-(a->high-a->low)+need; return GF_BUFFER_TOO_SMALL; }
     NEW(inputs, d->fields); if (!s->c->without_encoding_search) TRY(choose_encodings(s, chosen, inputs));
@@ -381,13 +382,24 @@ gf_status gf_records_features(const gf_records_model *m, const gf_records_histor
     if (nx != m->model.features) return GF_DIMENSION_MISMATCH;
     return n < WIDE ? GF_BUFFER_TOO_SMALL : features_of(m, h, cells, count, x, scratch, text, nt);
 }
+static gf_records_prediction described(const gf_records_model *m, const double *scores, size_t label) {
+    gf_records_prediction p; memset(&p, 0, sizeof p); p.value = p.low = p.high = m->label_count ? scores[label] : scores[0]; p.class_index = label;
+    if (m->label_count) p.label = m->labels[label]; else if (m->model.has_interval) { p.has_interval = 1; p.low += m->model.interval_low; p.high += m->model.interval_high; }
+    return p;
+}
 gf_status gf_records_predict(const gf_records_model *m, const gf_records_history *h, const gf_text_span *cells, size_t count, double *scores, size_t ns, gf_records_prediction *out, double *scratch, size_t n, char *text, size_t nt) {
-    gf_records_prediction p; size_t label = 0; gf_status status; if (!m || !cells || !scores || !out || !scratch || !text) return GF_INVALID_ARGUMENT;
+    size_t label = 0; gf_status status; if (!m || !cells || !scores || !out || !scratch || !text) return GF_INVALID_ARGUMENT;
     if (n < m->scratch_doubles) return GF_BUFFER_TOO_SMALL;
     TRY(features_of(m, h, cells, count, scratch, scratch+m->model.features, text, nt));
     TRY(gf_auto_predict(&m->model, scratch, m->model.features, scores, ns, &label, scratch+m->model.features+WIDE, n-m->model.features-WIDE));
-    memset(&p, 0, sizeof p); p.value = p.low = p.high = m->label_count ? scores[label] : scores[0]; p.class_index = label; if (m->label_count) p.label = m->labels[label]; else if (m->model.has_interval) { p.has_interval = 1; p.low += m->model.interval_low; p.high += m->model.interval_high; }
-    *out = p; return GF_OK;
+    *out = described(m, scores, label); return GF_OK;
+}
+gf_status gf_records_learn(gf_records_model *m, const gf_records_history *h, const gf_text_span *cells, size_t count, double weight, double *scores, size_t ns, gf_records_prediction *out, size_t *replaced, double *scratch, size_t n, char *text, size_t nt) {
+    size_t label = 0; double y; gf_status status; if (!m || !cells || !scores || !out || !scratch || !text) return GF_INVALID_ARGUMENT;
+    if (n < m->scratch_doubles) return GF_BUFFER_TOO_SMALL;
+    TRY(gf_records_target(m, cells, count, &y)); TRY(features_of(m, h, cells, count, scratch, scratch+m->model.features, text, nt));
+    TRY(gf_auto_learn(&m->model, scratch, m->model.features, y, weight, scores, ns, &label, replaced, scratch+m->model.features+WIDE, n-m->model.features-WIDE));
+    *out = described(m, scores, label); return GF_OK;
 }
 gf_status gf_records_explain_scratch(const gf_records_model *m, size_t *doubles) { size_t n; gf_status status; if (!m || !doubles) return GF_INVALID_ARGUMENT; TRY(gf_auto_explain_scratch(&m->model, m->group_count, &n)); *doubles = n+m->model.features+WIDE; return GF_OK; }
 gf_status gf_records_explain(const gf_records_model *m, const gf_records_history *h, const gf_text_span *cells, size_t count, size_t label, gf_auto_explanation *out, double *phi, size_t np, double *scratch, size_t n, char *text, size_t nt) {

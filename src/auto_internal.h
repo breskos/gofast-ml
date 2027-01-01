@@ -20,6 +20,11 @@ static inline void *take(arena *a, size_t count, size_t size, int top) {
 #define TRY(call) do { status = (call); if (status != GF_OK) return status; } while (0)
 /* An upper bound of the memory of a search; outputs is 1 for values. */
 gf_status gf_auto_memory_bound(size_t rows, size_t width, size_t outputs, int categorical, int timed, size_t *bytes);
+/* The memory of a forest at the low end of an arena, and its size. */
+gf_status gf_auto_forest_bytes(const gf_hoeffding_forest_config *config, size_t *bytes);
+gf_status gf_auto_forest_new(arena *a, const gf_hoeffding_forest_config *config, gf_hoeffding_forest **forest);
+/* As gf_auto_memory_bound, for a configuration with a forest. */
+gf_status gf_auto_forest_bound(size_t rows, size_t width, size_t classes, const gf_hoeffding_forest_config *config, size_t *bytes);
 /* One walk over the parts of a model serves three purposes: counting the bytes
  * and writing them, and reading them back into the caller's memory. Without
  * memory, reading only checks the file and counts the memory. */
@@ -43,6 +48,8 @@ void *gf_archive_take(gf_archive *a, size_t count, size_t element);
 /* Fails if the rest of a file cannot hold count elements. */
 int gf_archive_fits(gf_archive *a, size_t count, size_t least_bytes);
 void gf_archive_fail(gf_archive *a, gf_status status);
+/* The complete state of a forest, see gf_auto_model_walk. */
+void gf_auto_forest_walk(gf_archive *a, gf_hoeffding_forest **forest, size_t features, size_t classes);
 size_t gf_auto_member_scratch(const gf_auto_member *member);
 void gf_auto_model_walk(gf_archive *a, gf_auto_model *model);
 /* 8 bytes magic, the content, and 4 bytes CRC-32 of both. */

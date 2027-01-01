@@ -103,6 +103,13 @@ size_t gf_records_text_scratch(const gf_text_span *cells, size_t count);
 gf_status gf_records_predict(const gf_records_model *model, const gf_records_history *history, const gf_text_span *cells, size_t count,
                              double *scores, size_t score_count, gf_records_prediction *prediction,
                              double *scratch, size_t scratch_count, char *text, size_t text_count);
+/* One more record for a model with a forest (config.search.forest), from a
+ * stream: predicts it, then learns its target. Calls with a target that is
+ * empty or a new class return GF_INVALID_FORMAT and change nothing. The
+ * encoding of the columns stays as it was fitted. replaced may be NULL. */
+gf_status gf_records_learn(gf_records_model *model, const gf_records_history *history, const gf_text_span *cells, size_t count, double weight,
+                           double *scores, size_t score_count, gf_records_prediction *prediction, size_t *replaced,
+                           double *scratch, size_t scratch_count, char *text, size_t text_count);
 /* The input columns as numbers, NaN where missing: model.features doubles,
  * then those that a member of the model computes from them. scratch as for
  * gf_records_predict. */
