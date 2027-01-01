@@ -91,11 +91,17 @@ curl -s -o out -w '%{http_code}' -H 'Content-Length: 99999999999' -d 'x' "$url/p
 curl -s "$url/stats" >out; has out '"feedback": 1'
 stop; [ -s state.bin ] || fail "no state was saved"
 start net.gf -learn -state state.bin; has log "continued with the state"; stop
-start forest.gf -learn -save grown.gf -state grown.bin -holdout 40
+# many requests at once, next to a client that does not finish its own
+start net.gf -threads 4
+if command -v nc >/dev/null; then port=${url##*:}; { printf 'POST /predict HTTP/1.1\r\nContent-Length: 50\r\n\r\n{'; sleep 4; } | nc 127.0.0.1 "$port" >/dev/null 2>&1 & fi
+i=0; while [ $i -lt 40 ]; do curl -s -m 3 -d '{"x": 1.5, "y": 2}' "$url/predict" >"many$i" & i=$((i+1)); [ $((i%10)) -ne 0 ] || sleep 0.1; done
+i=0; while [ $i -lt 40 ]; do n=0; until [ -s "many$i" ]; do n=$((n+1)); [ $n -lt 40 ] || fail "request $i was not answered next to others"; sleep 0.1; done; cmp -s many0 "many$i" || fail "request $i got another answer"; i=$((i+1)); done
+curl -s "$url/stats" >out; has out '"served": 40'; stop
+mkdir versions; start forest.gf -learn -save grown.gf -state grown.bin -holdout 40 -snapshots versions
 curl -s "$url/model" >out; has out '"learner": "forest"'
 i=1; while [ $i -le 150 ]; do curl -s -d '{"a": 0.9, "b": 0.1, "c": 0.5}' "$url/predict" >out; has out "\"id\": \"$i\""; curl -s -d "{\"id\": $i, \"label\": \"up\"}" "$url/feedback" >out; has out '"accepted": true'; i=$((i+1)); done
 curl -s "$url/stats" >out; has out '"trees_replaced"'; has out '"feedback": 150'; if grep -q '"published": 0' out; then fail "the forest published no version"; fi
-stop; [ -s grown.gf ] || fail "the grown forest was not saved"
+stop; [ -s grown.gf ] || fail "the grown forest was not saved"; ls versions >out; has out "model-000002.gf"
 "$gofast" evaluate grown.gf drift.csv >out; has out "accuracy"
 start grown.gf -learn -state grown.bin; has log "continued with the state"; stop
 "$gofast" train spirals.csv -target arm -learner linear -out fixed.gf >out 2>&1; refuses "needs a network or a forest" serve fixed.gf -learn
