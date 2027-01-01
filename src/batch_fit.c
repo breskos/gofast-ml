@@ -102,9 +102,11 @@ gf_status gf_batch_network_fit(gf_batch_network *net, const gf_regression_loss_c
             builtin.target_count = take*width; builtin.weight_count = custom.weight_count = w ? take : 0; custom.rows = take;
             status = gf_batch_network_train_with(net, bx, take*l.inputs, take, rate, opt, loss ? gf_regression_loss_batch_gradient : gf_dense_builtin_batch_gradient,
                 loss ? (void *)&custom : (void *)&builtin, &mean, work->doubles, l.train, work->offsets, work->offset_count, work->caches, work->cache_count);
+            if (status == GF_OVERFLOW && epoch) { r.stop = GF_FIT_DIVERGED; break; }
             if (status != GF_OK) return status;
             total += mean*(double)take; i += take;
         }
+        if (r.stop == GF_FIT_DIVERGED) break;
         r.last_train_loss = monitored = total/(double)rows; r.last_learning_rate = rate;
         if (vrows) {
             double sum = 0;
@@ -116,7 +118,7 @@ gf_status gf_batch_network_fit(gf_batch_network *net, const gf_regression_loss_c
             }
             r.last_validation_loss = monitored = sum/(vsum > 0 ? vsum : (double)vrows);
         }
-        if (!isfinite(monitored)) return GF_OVERFLOW;
+        if (!isfinite(monitored)) { if (!epoch) return GF_OVERFLOW; r.stop = GF_FIT_DIVERGED; break; }
         if (monitored < best_loss-cfg->min_delta) { best_loss = r.best_loss = monitored; r.best_epoch = epoch; since = 0; if (vrows) checkpoint(net, best, 0); } else ++since;
         r.epochs_completed = epoch+1;
         if (hooks && hooks->on_epoch && !hooks->on_epoch(&r, hooks->user)) { r.stop = GF_FIT_CALLBACK; break; }

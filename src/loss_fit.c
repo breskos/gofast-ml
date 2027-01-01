@@ -101,16 +101,19 @@ gf_status gf_regression_fit(gf_dense_network *net,const gf_regression_loss_confi
             }
             context.targets=by; context.rows=take; context.weight_count=weights?take:0;
             status=gf_dense_train_custom(net,bx,take*d,take,rate,optimizer,gf_regression_loss_gradient,&context,&loss,scratch,worker);
+            if (status==GF_OK && !isfinite(total+loss*(double)take)) status=GF_OVERFLOW;
+            if (status==GF_OVERFLOW && epoch) { r.stop=GF_FIT_DIVERGED; break; }
             if (status!=GF_OK) return status;
-            total+=loss*(double)take; if (!isfinite(total)) return GF_OVERFLOW; i+=take;
+            total+=loss*(double)take; i+=take;
         }
+        if (r.stop==GF_FIT_DIVERGED) break;
         r.last_train_loss=total/(double)rows; r.last_learning_rate=rate; monitored=r.last_train_loss;
         if (vr) {
             status=regression_validation(net,loss_config,vx,vy,vw,vr,nt,out,gradient,scratch,worker,&r.last_validation_loss);
             if (status!=GF_OK) return status;
             monitored=r.last_validation_loss;
         }
-        if (!isfinite(monitored)) return GF_OVERFLOW;
+        if (!isfinite(monitored)) { if (!epoch) return GF_OVERFLOW; r.stop=GF_FIT_DIVERGED; break; }
         if (monitored<best_loss-cfg->min_delta) {
             best_loss=monitored; r.best_loss=monitored; r.best_epoch=epoch; since=0;
             if (vr) save_parameters(net,best,0);

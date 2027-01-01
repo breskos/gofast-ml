@@ -45,6 +45,8 @@ gf_status gf_dense_requirements(const gf_dense_network *net, size_t *predict_dou
  * AUTO selects He uniform for ReLU and Glorot uniform otherwise. The weights
  * come from the stream of gf_random_init. */
 gf_status gf_dense_initialize(gf_dense_network *net, gf_initializer initializer, uint64_t seed);
+/* The same with the stream of the caller, which goes on from there. */
+gf_status gf_dense_initialize_random(gf_dense_network *net, gf_initializer initializer, gf_random *random);
 /* Polyak average destination parameters with source: destination becomes
  * (1-tau)*destination + tau*source. Shapes and normalization must match;
  * activations need not. Storage must be identical or entirely distinct.
@@ -170,7 +172,10 @@ gf_status gf_dense_train_weighted_dropout(gf_dense_network *net, const double *i
                                           double *loss, double *scratch, size_t scratch_count);
 
 typedef enum { GF_RATE_CONSTANT, GF_RATE_STEP, GF_RATE_COSINE } gf_rate_schedule;
-typedef enum { GF_FIT_EPOCHS, GF_FIT_PATIENCE, GF_FIT_CALLBACK } gf_fit_stop;
+/* DIVERGED: the loss stopped being finite after at least one good epoch; the
+ * best validation weights are restored as usual. In the first epoch this is
+ * the error GF_OVERFLOW instead. */
+typedef enum { GF_FIT_EPOCHS, GF_FIT_PATIENCE, GF_FIT_CALLBACK, GF_FIT_DIVERGED } gf_fit_stop;
 typedef struct {
     size_t epochs, batch_size, patience, step_every;
     double learning_rate, min_delta, step_factor;
@@ -217,6 +222,14 @@ gf_status gf_dense_fit_with_hooks(gf_dense_network *net, const double *inputs, c
                                   const gf_fit_config *config, gf_optimizer *optimizer,
                                   const gf_fit_hooks *hooks, gf_fit_report *report,
                                   double *scratch, size_t scratch_count, size_t *indices, size_t index_count);
+/* As above, with random numbers from the stream of the caller, which goes on
+ * from there; config->seed is not used. */
+gf_status gf_dense_fit_random(gf_dense_network *net, const double *inputs, const double *targets,
+                              size_t rows, const double *validation_inputs,
+                              const double *validation_targets, size_t validation_rows,
+                              const gf_fit_config *config, gf_optimizer *optimizer,
+                              const gf_fit_hooks *hooks, gf_random *random, gf_fit_report *report,
+                              double *scratch, size_t scratch_count, size_t *indices, size_t index_count);
 /* Weighted fit scales training weights to mean one; validation weights are
  * optional and use a weighted mean (all-zero validation weights fall back to
  * the unweighted mean). batch_weights holds at least min(rows,batch_size)

@@ -40,7 +40,7 @@ static void edges(gf_archive *a, double *to, size_t count) {
     for (i = 0; i < count && a->status == GF_OK; ++i) { v = a->reading ? 0 : to[i]; gf_archive_double(a, &v); if (v < before) gf_archive_fail(a, GF_INVALID_FORMAT); before = v; if (a->reading && to) to[i] = v; }
 }
 static void moments(gf_archive *a, gf_hoeffding_moments *m) { nonnegative(a, &m->weight); gf_archive_double(a, &m->mean); nonnegative(a, &m->m2); }
-static void random_state(gf_archive *a, gf_random *r) { gf_archive_u64(a, &r->hi); gf_archive_u64(a, &r->lo); }
+void gf_archive_random(gf_archive *a, gf_random *r) { gf_archive_u64(a, &r->hi); gf_archive_u64(a, &r->lo); }
 static void tree_config(gf_archive *a, gf_hoeffding_config *c) {
     int mode = (int)c->leaf_mode;
     gf_archive_size(a, &c->grace, 1000000); gf_archive_size(a, &c->bins, 4096); gf_archive_size(a, &c->max_depth, 1000); gf_archive_size(a, &c->max_leaves, 1000000);
@@ -80,7 +80,7 @@ static void tree(gf_archive *a, gf_hoeffding_tree *t) {
     size_t i, d = t->config.features, w = t->config.bins-1, stride = t->config.task == GF_HOEFFDING_CLASSIFICATION ? t->config.classes : 3;
     gf_archive_u64(a, &t->config.seed); if (a->reading) { t->node_count = 1; t->leaf_count = 0; }
     node(a, t, 0, 0, stride); if (a->reading) t->spare_leaf = t->leaf_count++;
-    gf_archive_u64(a, &t->samples); random_state(a, &t->random); moments(a, &t->target);
+    gf_archive_u64(a, &t->samples); gf_archive_random(a, &t->random); moments(a, &t->target);
     for (i = 0; i < d && a->status == GF_OK; ++i) { gf_hoeffding_moments local = {0, 0, 0}; moments(a, t->inputs ? &t->inputs[i] : &local); }
     gf_archive_int(a, &t->has_edges, 1);
     if (t->has_edges) for (i = 0; i < d && a->status == GF_OK; ++i) {
@@ -94,7 +94,7 @@ static void tree(gf_archive *a, gf_hoeffding_tree *t) {
         if (a->reading && s) memcpy(s+d, last, sizeof last);
     }
 }
-static void detector(gf_archive *a, gf_adwin *d) {
+void gf_archive_adwin(gf_archive *a, gf_adwin *d) {
     size_t i, j; uint64_t width = 0;
     gf_archive_size(a, &d->level_count, GF_ADWIN_LEVELS-1);
     for (i = 0; i < d->level_count && a->status == GF_OK; ++i) {
@@ -119,7 +119,7 @@ void gf_auto_forest_walk(gf_archive *a, gf_hoeffding_forest **forest, size_t fea
         if (a->status != GF_OK) return;
         *forest = to; f.count = count; if (to) { if (gf_hoeffding_forest_init(&f, c, members, count, &s) != GF_OK) { gf_archive_fail(a, GF_INVALID_FORMAT); return; } }
     }
-    gf_archive_u64(a, &f.samples); gf_archive_u64(a, &f.replaced); random_state(a, &f.random);
+    gf_archive_u64(a, &f.samples); gf_archive_u64(a, &f.replaced); gf_archive_random(a, &f.random);
     for (i = 0; i < f.count && a->status == GF_OK; ++i) {
         gf_hoeffding_member *m = f.members ? &f.members[i] : NULL; gf_hoeffding_tree bare; gf_adwin idle; double error = 0, background = 0, old = 0; uint64_t seen = 0, later = 0; int has = 0, pending = 0;
         memset(&bare, 0, sizeof bare); bare.config = c->tree; (void)gf_adwin_init(&idle, .5, 5, 5, c->clock);
@@ -127,7 +127,7 @@ void gf_auto_forest_walk(gf_archive *a, gf_hoeffding_forest **forest, size_t fea
         gf_archive_int(a, &has, 1); gf_archive_int(a, &pending, 1); nonnegative(a, &error); nonnegative(a, &background); nonnegative(a, &old); gf_archive_u64(a, &seen); gf_archive_u64(a, &later);
         if (a->reading && m) { m->error = error; m->background_error = background; m->tree_error = old; m->seen = seen; m->background_seen = later; m->has_background = has; m->pending = pending; }
         tree(a, m ? &m->tree : &bare); if (has) { memset(&bare, 0, sizeof bare); bare.config = c->tree; tree(a, m ? &m->background : &bare); }
-        detector(a, m ? &m->warning : &idle); if (c->drift > 0) { (void)gf_adwin_init(&idle, .5, 5, 5, c->clock); detector(a, m ? &m->drift : &idle); }
+        gf_archive_adwin(a, m ? &m->warning : &idle); if (c->drift > 0) { (void)gf_adwin_init(&idle, .5, 5, 5, c->clock); gf_archive_adwin(a, m ? &m->drift : &idle); }
     }
     if (a->reading && *forest && a->status == GF_OK) **forest = f;
 }

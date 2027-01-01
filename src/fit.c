@@ -35,7 +35,7 @@ static void checkpoint(gf_dense_network *net, double *data, int restore) {
 static gf_status fit(gf_dense_network *net, const double *x, const double *y, size_t rows,
                      const double *vx, const double *vy, size_t vr, const gf_fit_config *cfg,
                      gf_optimizer *opt, const gf_fit_hooks *hooks, const double *weights,
-                     const double *val_weights, double *batch_weights, size_t weight_capacity, gf_fit_report *report,
+                     const double *val_weights, double *batch_weights, size_t weight_capacity, gf_random *stream, gf_fit_report *report,
                      double *scratch, size_t ns, size_t *indices, size_t ni) {
     size_t needed,pred,train,params,d,o,batch,i,j,epoch,since=0; double *best,*bx,*by;
     double best_loss=INFINITY,weight_sum=0; gf_random rng; gf_status status; gf_fit_report r;
@@ -70,7 +70,7 @@ static gf_status fit(gf_dense_network *net, const double *x, const double *y, si
         }
         if (!isfinite(sum)) return GF_OVERFLOW;
     }
-    best=scratch+train+pred; bx=best+params; by=bx+batch*d; gf_random_init(&rng,cfg->seed);
+    best=scratch+train+pred; bx=best+params; by=bx+batch*d; if (stream) rng=*stream; else gf_random_init(&rng,cfg->seed);
     memset(&r,0,sizeof r); r.best_loss=INFINITY; r.stop=GF_FIT_EPOCHS; r.has_validation=vr>0;
     for (epoch=0;epoch<cfg->epochs;++epoch) {
         double lr=cfg->learning_rate, total=0,monitored;
@@ -93,20 +93,22 @@ static gf_status fit(gf_dense_network *net, const double *x, const double *y, si
             else if (cfg->dropout>0)
                 status=gf_dense_train_dropout(net,bx,take*d,by,take*o,take,lr,cfg->dropout,&rng,opt,&loss,scratch,train+pred);
             else status=gf_dense_train_with(net,bx,take*d,by,take*o,take,lr,opt,&loss,scratch,train);
+            if (status==GF_OVERFLOW && epoch) { r.stop=GF_FIT_DIVERGED; break; }
             if (status!=GF_OK) return status;
             total+=loss*(double)take; i+=take;
         }
+        if (r.stop==GF_FIT_DIVERGED) break;
         r.last_train_loss=total/(double)rows;
         r.last_learning_rate=lr;
-        if (!isfinite(r.last_train_loss)) return GF_OVERFLOW;
         monitored=r.last_train_loss;
         if (vr) {
             if (val_weights) status=gf_dense_loss_weighted(net,vx,vr*d,vy,vr*o,val_weights,vr,vr,&r.last_validation_loss,scratch,pred);
             else status=gf_dense_loss(net,vx,vr*d,vy,vr*o,vr,&r.last_validation_loss,scratch,pred);
+            if (status==GF_OVERFLOW && epoch) { r.stop=GF_FIT_DIVERGED; break; }
             if (status!=GF_OK) return status;
             monitored=r.last_validation_loss;
         }
-        if (!isfinite(monitored)) return GF_OVERFLOW;
+        if (!isfinite(monitored)) { if (!epoch) return GF_OVERFLOW; r.stop=GF_FIT_DIVERGED; break; }
         if (monitored<best_loss-cfg->min_delta) {
             best_loss=monitored; r.best_loss=monitored; r.best_epoch=epoch; since=0;
             if (vr) checkpoint(net,best,0);
@@ -116,19 +118,26 @@ static gf_status fit(gf_dense_network *net, const double *x, const double *y, si
         if (cfg->patience && since>=cfg->patience) { r.stop=GF_FIT_PATIENCE; break; }
     }
     if (vr) checkpoint(net,best,1);
+    if (stream) *stream=rng;
     *report=r; return GF_OK;
 }
 gf_status gf_dense_fit(gf_dense_network *net, const double *x, const double *y, size_t rows,
                        const double *vx, const double *vy, size_t vr, const gf_fit_config *cfg,
                        gf_optimizer *opt, gf_fit_report *report, double *scratch, size_t ns,
                        size_t *indices, size_t ni) {
-    return fit(net,x,y,rows,vx,vy,vr,cfg,opt,NULL,NULL,NULL,NULL,0,report,scratch,ns,indices,ni);
+    return fit(net,x,y,rows,vx,vy,vr,cfg,opt,NULL,NULL,NULL,NULL,0,NULL,report,scratch,ns,indices,ni);
 }
 gf_status gf_dense_fit_with_hooks(gf_dense_network *net, const double *x, const double *y, size_t rows,
                                   const double *vx, const double *vy, size_t vr, const gf_fit_config *cfg,
                                   gf_optimizer *opt, const gf_fit_hooks *hooks, gf_fit_report *report,
                                   double *scratch, size_t ns, size_t *indices, size_t ni) {
-    return fit(net,x,y,rows,vx,vy,vr,cfg,opt,hooks,NULL,NULL,NULL,0,report,scratch,ns,indices,ni);
+    return fit(net,x,y,rows,vx,vy,vr,cfg,opt,hooks,NULL,NULL,NULL,0,NULL,report,scratch,ns,indices,ni);
+}
+gf_status gf_dense_fit_random(gf_dense_network *net, const double *x, const double *y, size_t rows,
+                              const double *vx, const double *vy, size_t vr, const gf_fit_config *cfg,
+                              gf_optimizer *opt, const gf_fit_hooks *hooks, gf_random *random, gf_fit_report *report,
+                              double *scratch, size_t ns, size_t *indices, size_t ni) {
+    return random ? fit(net,x,y,rows,vx,vy,vr,cfg,opt,hooks,NULL,NULL,NULL,0,random,report,scratch,ns,indices,ni) : GF_INVALID_ARGUMENT;
 }
 gf_status gf_dense_fit_weighted(gf_dense_network *net, const double *x, const double *y,
                                 const double *weights, size_t nw, size_t rows,
@@ -138,5 +147,5 @@ gf_status gf_dense_fit_weighted(gf_dense_network *net, const double *x, const do
                                 size_t ns, size_t *indices, size_t ni, double *batch_weights, size_t nbw) {
     if (!weights || (!val_weights && nvw)) return GF_INVALID_ARGUMENT;
     if (nw!=rows || (val_weights && nvw!=vr)) return GF_DIMENSION_MISMATCH;
-    return fit(net,x,y,rows,vx,vy,vr,cfg,opt,hooks,weights,val_weights,batch_weights,nbw,report,scratch,ns,indices,ni);
+    return fit(net,x,y,rows,vx,vy,vr,cfg,opt,hooks,weights,val_weights,batch_weights,nbw,NULL,report,scratch,ns,indices,ni);
 }

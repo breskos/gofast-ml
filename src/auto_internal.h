@@ -48,6 +48,11 @@ void *gf_archive_take(gf_archive *a, size_t count, size_t element);
 /* Fails if the rest of a file cannot hold count elements. */
 int gf_archive_fits(gf_archive *a, size_t count, size_t least_bytes);
 void gf_archive_fail(gf_archive *a, gf_status status);
+/* The layers and weights of a network; largest receives its scratch. */
+void gf_archive_network(gf_archive *a, gf_dense_network *network, size_t width, size_t outputs, size_t *largest);
+void gf_archive_trees(gf_archive *a, gf_gbdt *model, size_t width, size_t classes);
+void gf_archive_random(gf_archive *a, gf_random *random);
+void gf_archive_adwin(gf_archive *a, gf_adwin *detector); /* configuration set before */
 /* The complete state of a forest, see gf_auto_model_walk. */
 void gf_auto_forest_walk(gf_archive *a, gf_hoeffding_forest **forest, size_t features, size_t classes);
 size_t gf_auto_member_scratch(const gf_auto_member *member);

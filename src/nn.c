@@ -46,10 +46,12 @@ gf_status gf_dense_requirements(const gf_dense_network *n, size_t *pred, size_t 
 }
 
 gf_status gf_dense_initialize(gf_dense_network *n, gf_initializer init, uint64_t seed) {
-    size_t i,j,p,t; gf_random random; gf_status status;
-    if (init<GF_INIT_AUTO || init>GF_HE_NORMAL) return GF_INVALID_ARGUMENT;
+    gf_random random; gf_random_init(&random,seed); return gf_dense_initialize_random(n,init,&random);
+}
+gf_status gf_dense_initialize_random(gf_dense_network *n, gf_initializer init, gf_random *random) {
+    size_t i,j,p,t; gf_status status;
+    if (!random || init<GF_INIT_AUTO || init>GF_HE_NORMAL) return GF_INVALID_ARGUMENT;
     status=gf_dense_requirements(n,&p,&t); if (status!=GF_OK) return status;
-    gf_random_init(&random,seed);
     for (i=0;i<n->count;++i) {
         gf_dense_layer *l=n->layers+i; gf_initializer choice=init; double variance,scale;
         if (choice==GF_INIT_AUTO) choice=l->activation==GF_RELU ? GF_HE_UNIFORM : GF_GLOROT_UNIFORM;
@@ -58,8 +60,8 @@ gf_status gf_dense_initialize(gf_dense_network *n, gf_initializer init, uint64_t
         scale=sqrt((choice==GF_HE_UNIFORM || choice==GF_GLOROT_UNIFORM) ? 3*variance : variance);
         for (j=0;j<l->inputs*l->outputs;++j) {
             if (choice==GF_HE_UNIFORM || choice==GF_GLOROT_UNIFORM)
-                l->weights[j]=(2*gf_random_uniform(&random)-1)*scale;
-            else l->weights[j]=gf_random_normal(&random)*scale;
+                l->weights[j]=(2*gf_random_uniform(random)-1)*scale;
+            else l->weights[j]=gf_random_normal(random)*scale;
         }
         memset(l->biases,0,l->outputs*sizeof(*l->biases));
         if (l->gain) for (j=0;j<l->outputs;++j) { l->gain[j]=1; l->shift[j]=0; }

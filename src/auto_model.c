@@ -12,7 +12,7 @@ static void walk_node(gf_archive *a, gf_tree_node *n, size_t index, size_t nodes
     /* children behind their parent exclude cycles */
     if (a->reading && (n->feature >= width || n->left <= index || n->right <= index || n->left >= nodes || n->right >= nodes)) gf_archive_fail(a, GF_INVALID_FORMAT);
 }
-static void walk_trees(gf_archive *a, gf_gbdt *g, size_t width, size_t classes) {
+void gf_archive_trees(gf_archive *a, gf_gbdt *g, size_t width, size_t classes) {
     size_t i, j; gf_tree *trees = (gf_tree *)(uintptr_t)g->trees; int quantile = g->loss == GF_GBDT_QUANTILE;
     g->inputs = width; g->classes = classes; g->outputs = classes > 2 ? classes : 1; gf_archive_doubles(a, &g->base, g->outputs, 0);
     gf_archive_int(a, &quantile, 1); g->loss = quantile ? GF_GBDT_QUANTILE : GF_GBDT_SQUARED_ERROR; gf_archive_double(a, &g->quantile_alpha); gf_archive_double(a, &g->best_loss);
@@ -27,7 +27,7 @@ static void walk_trees(gf_archive *a, gf_gbdt *g, size_t width, size_t classes) 
         for (j = 0; j < t.category_count && a->status == GF_OK; ++j) { uint32_t c = a->reading ? 0 : (uint32_t)codes[j]; gf_archive_u32(a, &c); if (c > 254) gf_archive_fail(a, GF_INVALID_FORMAT); if (a->reading && codes) codes[j] = (int32_t)c; }
     }
 }
-static void walk_network(gf_archive *a, gf_dense_network *net, size_t width, size_t outputs, size_t *largest) {
+void gf_archive_network(gf_archive *a, gf_dense_network *net, size_t width, size_t outputs, size_t *largest) {
     size_t i, in = width; gf_dense_layer *layers = net->layers; gf_archive_size(a, &net->count, 16); if (!net->count) { gf_archive_fail(a, GF_INVALID_FORMAT); return; }
     if (a->reading) { layers = gf_archive_take(a, net->count, sizeof *layers); net->layers = layers; }
     *largest = width;
@@ -51,9 +51,9 @@ static size_t walk_member(gf_archive *a, gf_auto_member *m, size_t features, siz
     }
     gf_archive_doubles(a, &m->average, m->width, 1); gf_archive_double(a, &m->target_mean); gf_archive_double(a, &m->target_scale); scratch = m->width;
     if (m->learner == GF_AUTO_LINEAR) { gf_archive_doubles(a, &m->weights, product(a, m->width, k), 0); gf_archive_doubles(a, &m->biases, k, 0); }
-    else if (m->learner == GF_AUTO_TREES) walk_trees(a, &m->trees, m->width, classes);
+    else if (m->learner == GF_AUTO_TREES) gf_archive_trees(a, &m->trees, m->width, classes);
     else if (m->learner == GF_AUTO_FOREST) { gf_auto_forest_walk(a, &m->forest, m->width, classes); scratch += k; }
-    else walk_network(a, &m->network, m->width, k, &scratch);
+    else gf_archive_network(a, &m->network, m->width, k, &scratch);
     return scratch;
 }
 void gf_auto_model_walk(gf_archive *a, gf_auto_model *m) {
