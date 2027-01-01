@@ -22,4 +22,4 @@ void gf_archive_terms(gf_archive *a, const gf_tfidf_term **values, size_t *count
     if (a->reading) { *values = NULL; if (!gf_archive_fits(a, *count, 32)) return; t = gf_archive_take(a, *count, sizeof *t); *values = t; }
     for (i = 0; i < *count && a->status == GF_OK; ++i) { gf_tfidf_term v; memset(&v, 0, sizeof v); if (!a->reading) v = t[i]; gf_archive_size(a, &v.offset, *length); gf_archive_size(a, &v.length, *length-v.offset); gf_archive_size(a, &v.document_frequency, SIZE_MAX); gf_archive_double(a, &v.idf); if (a->reading && t) t[i] = v; }
 }
-void gf_archive_datetime(gf_archive *a, gf_pipeline_datetime *d) { int format = (int)d->format; gf_archive_int(a, &format, GF_DATE_UNIX_MILLISECONDS); d->format = (gf_datetime_format)format; gf_archive_int(a, &d->include_date, 1); gf_archive_int(a, &d->include_time, 1); gf_archive_double(a, &d->origin); }
+void gf_archive_datetime(gf_archive *a, gf_pipeline_datetime *d) { int format = (int)d->format; gf_archive_int(a, &format, GF_DATE_MDY_NAME); d->format = (gf_datetime_format)format; gf_archive_int(a, &d->include_date, 1); gf_archive_int(a, &d->include_time, 1); gf_archive_double(a, &d->origin); }

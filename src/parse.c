@@ -6,11 +6,12 @@
 #include <string.h>
 
 gf_status gf_parse_float(const char *text, size_t length, double *value) {
-    char copy[128],*end; double n; const struct lconv *locale;
+    char copy[128],*end; double n; size_t i; const struct lconv *locale;
     if (!text || !value || !length) return GF_INVALID_ARGUMENT;
     if (length>=sizeof copy) return GF_OVERFLOW;
     locale=localeconv();
     if (!locale || !locale->decimal_point || strcmp(locale->decimal_point,".")) return GF_INVALID_ARGUMENT;
+    for (i=0;i<length;++i) if ((text[i]|32)=='x') return GF_INVALID_FORMAT; /* hexadecimal */
     memcpy(copy,text,length); copy[length]='\0';
     n=strtod(copy,&end);
     if (end!=copy+length || end==copy || !isfinite(n)) return GF_INVALID_FORMAT;

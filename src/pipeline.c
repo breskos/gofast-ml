@@ -135,7 +135,7 @@ gf_status gf_pipeline_validate(const gf_pipeline *p) {
         }
         case GF_COLUMN_DATETIME: {
             const gf_pipeline_datetime *d=(const gf_pipeline_datetime *)c->encoder;
-            if (!d || d->format<GF_DATE_YMD_DASH || d->format>GF_DATE_UNIX_MILLISECONDS ||
+            if (!d || d->format<GF_DATE_YMD_DASH || d->format>GF_DATE_MDY_NAME ||
                 (d->include_date!=0 && d->include_date!=1) || (d->include_time!=0 && d->include_time!=1) ||
                 (!d->include_date && !d->include_time) || (d->include_date && d->format==GF_TIME_HMS) ||
                 !isfinite(d->origin) ||

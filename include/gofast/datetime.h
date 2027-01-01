@@ -8,7 +8,11 @@ extern "C" {
 typedef enum {
     GF_DATE_YMD_DASH, GF_DATE_YMD_SLASH, GF_DATE_DMY_DOT,
     GF_DATE_DMY_SLASH, GF_DATE_MDY_SLASH, GF_TIME_HMS,
-    GF_DATE_UNIX_SECONDS, GF_DATE_UNIX_MILLISECONDS
+    GF_DATE_UNIX_SECONDS, GF_DATE_UNIX_MILLISECONDS,
+    GF_DATE_YM_DASH,                  /* 2026-03, the first of the month */
+    GF_DATE_DMY_DOT_SHORT, GF_DATE_DMY_SLASH_SHORT, GF_DATE_MDY_SLASH_SHORT, /* years 69 to 68 are 1969 to 2068 */
+    GF_DATE_DMY_NAME,                 /* 14 March 2026, 14-Mar-2026, Sat, 14 Mar 2026 09:30:00 GMT */
+    GF_DATE_MDY_NAME                  /* March 14, 2026 */
 } gf_datetime_format;
 typedef struct {
     int year, month, day, hour, minute, second, timezone_minutes;
@@ -16,18 +20,20 @@ typedef struct {
     double unix_seconds;
 } gf_datetime;
 /* Parse numeric calendar dates and/or 24-hour times. Date fields accept a
- * four-digit year; time accepts HH:MM[:SS[.fraction]], optionally followed
- * by Z or a numeric +/-HH:MM offset. A date may be followed by T or space and
+ * four-digit year unless the format says otherwise, and English month names
+ * in full or with three letters; time accepts H:MM[:SS[.fraction]], optionally
+ * followed by AM or PM, or by Z, GMT, UTC or a numeric offset +HH:MM or
+ * +HHMM. A date may be followed by T or space and
  * a time. Dates without a zone use UTC; time-only values count from midnight.
  * ASCII surrounding whitespace is ignored. No locale or allocation required.
  * Unix seconds or whole milliseconds are accepted from 2000-01-01 inclusive
- * to 2100-01-01 exclusive. Other date layouts are not detected. */
+ * to 2100-01-01 exclusive. */
 gf_status gf_datetime_parse(const char *text, size_t length, gf_datetime_format format, gf_datetime *result);
 /* Select the first supported format accepted by every nonempty value. Day-
  * first precedes month-first when both fit. All values must agree on whether
  * they contain a date and a time. origin receives the earliest timestamp for
  * dated values (zero for time-only values). Only ASCII-empty fields are
- * ignored; all-empty input fails. This detects the supported subset only. */
+ * ignored; all-empty input fails. */
 gf_status gf_datetime_detect(const char *const *values, const size_t *lengths, size_t count,
                               gf_datetime_format *format, int *has_date, int *has_time, double *origin);
 /* Convert UTC epoch seconds, or seconds since midnight when has_date=0,
