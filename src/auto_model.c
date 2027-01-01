@@ -56,6 +56,11 @@ static size_t walk_member(gf_archive *a, gf_auto_member *m, size_t features, siz
     else gf_archive_network(a, &m->network, m->width, k, &scratch);
     return scratch;
 }
+void gf_archive_calibration(gf_archive *a, gf_calibration *c, size_t k) {
+    int isotonic = c->kind == GF_CALIBRATION_ISOTONIC; size_t i, cal = k == 2 ? 1 : k; gf_archive_int(a, &isotonic, 1); c->kind = isotonic ? GF_CALIBRATION_ISOTONIC : GF_CALIBRATION_PLATT; c->classes = k;
+    if (isotonic) { gf_archive_size(a, &c->step_count, LIMIT); gf_archive_sizes(a, &c->offsets, cal+1, c->step_count); gf_archive_doubles(a, &c->x, c->step_count, 0); gf_archive_doubles(a, &c->y, c->step_count, 0); if (a->status == GF_OK && c->offsets) { for (i = 0; i < cal; ++i) if (c->offsets[i] >= c->offsets[i+1]) gf_archive_fail(a, GF_INVALID_FORMAT); if (c->offsets[0] || c->offsets[cal] != c->step_count) gf_archive_fail(a, GF_INVALID_FORMAT); } }
+    else { gf_archive_doubles(a, &c->slope, cal, 0); gf_archive_doubles(a, &c->intercept, cal, 0); }
+}
 void gf_auto_model_walk(gf_archive *a, gf_auto_model *m) {
     size_t i, k, need = 0; if (a->reading) memset(m, 0, sizeof *m);
     gf_archive_size(a, &m->features, LIMIT); gf_archive_size(a, &m->classes, LIMIT); gf_archive_size(a, &m->member_count, GF_AUTO_MAX_MEMBERS); if (!m->features || m->classes == 1 || !m->member_count) gf_archive_fail(a, GF_INVALID_FORMAT);
@@ -67,9 +72,7 @@ void gf_auto_model_walk(gf_archive *a, gf_auto_model *m) {
     }
     gf_archive_int(a, &m->calibrated, m->classes ? 1 : 0);
     if (m->calibrated && a->status == GF_OK) {
-        gf_calibration *c = &m->calibration; int isotonic = c->kind == GF_CALIBRATION_ISOTONIC; size_t cal = k == 2 ? 1 : k; gf_archive_int(a, &isotonic, 1); c->kind = isotonic ? GF_CALIBRATION_ISOTONIC : GF_CALIBRATION_PLATT; c->classes = k;
-        if (isotonic) { gf_archive_size(a, &c->step_count, LIMIT); gf_archive_sizes(a, &c->offsets, cal+1, c->step_count); gf_archive_doubles(a, &c->x, c->step_count, 0); gf_archive_doubles(a, &c->y, c->step_count, 0); if (a->status == GF_OK && c->offsets) { for (i = 0; i < cal; ++i) if (c->offsets[i] >= c->offsets[i+1]) gf_archive_fail(a, GF_INVALID_FORMAT); if (c->offsets[0] || c->offsets[cal] != c->step_count) gf_archive_fail(a, GF_INVALID_FORMAT); } }
-        else { gf_archive_doubles(a, &c->slope, cal, 0); gf_archive_doubles(a, &c->intercept, cal, 0); }
+        gf_archive_calibration(a, &m->calibration, k);
     }
     gf_archive_int(a, &m->has_threshold, m->classes == 2); gf_archive_double(a, &m->threshold); gf_archive_int(a, &m->has_interval, m->classes ? 0 : 1); gf_archive_double(a, &m->interval_low); gf_archive_double(a, &m->interval_high);
     if (a->reading) m->scratch_doubles = need+m->member_count*k+k;

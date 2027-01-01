@@ -40,8 +40,7 @@ typedef struct { double value; size_t class_index; gf_label label; } gf_model_pr
  * For GBDT, callers must first validate the entire tree with gf_gbdt_validate.
  * Classification requires one label per output; regression requires one
  * output. Calibration and threshold selection are classification-only.
- * This descriptor does not yet include intervals, series or the
- * full-model JSON persistence. */
+ * Intervals and time series belong to records.h. */
 gf_status gf_raw_model_validate(const gf_raw_model *model);
 /* Encode positional fields and predict. Classification scores has exactly
  * label_count entries; regression uses scores=NULL, score_count=0. feature
@@ -117,6 +116,26 @@ gf_status gf_raw_model_score_records(const gf_raw_model *model, const gf_text_sp
                                       double *features, size_t feature_count,
                                       char *text_scratch, size_t text_capacity,
                                       double *model_scratch, size_t model_scratch_count);
+/* One file for a model of any kind: predictor, every kind of column with its
+ * encoder, scaling, labels, calibration and threshold. An online tree or
+ * forest keeps its whole state and learns on exactly as before; a network with
+ * batch normalization keeps its statistics and random numbers, the state of an
+ * optimizer is not part of a model. Little-endian with a checksum. names is
+ * optional and holds the name of every field of a record. size and write
+ * validate the model; GF_INVALID_ARGUMENT also reports a weight that is not
+ * finite. */
+gf_status gf_raw_model_size(const gf_raw_model *model, const gf_label *names, size_t name_count, size_t *bytes);
+gf_status gf_raw_model_write(const gf_raw_model *model, const gf_label *names, size_t name_count, void *output, size_t capacity, size_t *written);
+/* open reports the memory that read needs, aligned for double and size_t. The
+ * model points into it and not into the file. names and name_count may be NULL. */
+gf_status gf_raw_model_open(const void *input, size_t length, size_t *memory_bytes);
+gf_status gf_raw_model_read(const void *input, size_t length, void *memory, size_t bytes,
+                            gf_raw_model *model, const gf_label **names, size_t *name_count);
+/* The same for a pipeline alone: encoders and scaling without a model. */
+gf_status gf_pipeline_size(const gf_pipeline *pipeline, size_t *bytes);
+gf_status gf_pipeline_write(const gf_pipeline *pipeline, void *output, size_t capacity, size_t *written);
+gf_status gf_pipeline_open(const void *input, size_t length, size_t *memory_bytes);
+gf_status gf_pipeline_read(const void *input, size_t length, void *memory, size_t bytes, gf_pipeline *pipeline);
 /* Native binary checkpoint for a regression linear model and its numeric
  * pipeline (number, boolean, duration and missing-indicator columns only),
  * without a feature permutation.

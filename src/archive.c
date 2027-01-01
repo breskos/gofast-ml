@@ -29,7 +29,7 @@ void gf_archive_int(gf_archive *a, int *value, int limit) {
     *value = (int)v;
 }
 static void value(gf_archive *a, double *v, int missing) {
-    uint64_t u = 0; if (!a->reading) memcpy(&u, v, sizeof u);
+    uint64_t u = 0; if (!a->reading) { if (missing ? isinf(*v) : !isfinite(*v)) gf_archive_fail(a, GF_INVALID_ARGUMENT); memcpy(&u, v, sizeof u); }
     number(a, &u, 8); if (!a->reading) return;
     memcpy(v, &u, sizeof u); if (missing ? isinf(*v) : !isfinite(*v)) { gf_archive_fail(a, GF_INVALID_FORMAT); *v = 0; }
 }

@@ -131,3 +131,16 @@ void gf_auto_forest_walk(gf_archive *a, gf_hoeffding_forest **forest, size_t fea
     }
     if (a->reading && *forest && a->status == GF_OK) **forest = f;
 }
+void gf_archive_tree(gf_archive *a, gf_hoeffding_tree **out, size_t features, size_t classes) {
+    gf_hoeffding_tree t; gf_hoeffding_config c; if (a->status != GF_OK) return;
+    memset(&t, 0, sizeof t); if (!a->reading) t = **out;
+    c = t.config; c.task = classes ? GF_HOEFFDING_CLASSIFICATION : GF_HOEFFDING_REGRESSION; c.features = features; c.classes = classes; tree_config(a, &c); if (a->status != GF_OK) return;
+    if (a->reading) {
+        gf_hoeffding_storage s; gf_hoeffding_tree *to; if (!c.grace || !c.bins || !c.max_depth || !c.max_leaves || gf_hoeffding_config_defaults(&c) != GF_OK) { gf_archive_fail(a, GF_INVALID_FORMAT); return; }
+        if (gf_hoeffding_tree_requirements(&c, &s) != GF_OK) { gf_archive_fail(a, GF_OVERFLOW); return; }
+        to = gf_archive_take(a, 1, sizeof *to); s.nodes = gf_archive_take(a, s.node_count, sizeof *s.nodes); s.leaves = gf_archive_take(a, s.leaf_count, sizeof *s.leaves); s.histograms = gf_archive_take(a, s.histogram_count, sizeof *s.histograms); s.doubles = gf_archive_take(a, s.double_count, sizeof *s.doubles); s.indices = gf_archive_take(a, s.index_count, sizeof *s.indices);
+        if (a->status != GF_OK) return;
+        *out = to; if (to) { if (gf_hoeffding_tree_init(&t, &c, &s) != GF_OK) { gf_archive_fail(a, GF_INVALID_FORMAT); return; } } else t.config = c;
+    }
+    tree(a, &t); if (a->reading && *out && a->status == GF_OK) **out = t;
+}
