@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-#include "gofast/nn.h"
-#include <math.h>
+#include "nn_internal.h"
 #include <string.h>
 
 gf_status gf_dense_fit_workspace(const gf_dense_network *net, size_t rows,
@@ -32,12 +31,28 @@ static void checkpoint(gf_dense_network *net, double *data, int restore) {
         }
     }
 }
+/* The sums of gf_dense_loss and gf_dense_loss_weighted, in the same order. */
+static gf_status shared_loss(const gf_dense_network *net, const double *x, const double *y, const double *weights, size_t rows,
+                             const gf_parallel *parallel, double *outputs, double *scratch, double *loss) {
+    size_t i,j,r,d=net->layers[0].inputs,o=net->layers[net->count-1].outputs; double total=0,sum=0; int softmax=net->layers[net->count-1].activation==GF_SOFTMAX; gf_status status;
+    if (weights) for (i=0;i<rows;++i) sum+=weights[i];
+    for (i=0;i<rows;i+=r) {
+        r=rows-i<GF_NN_OUTPUT_ROWS ? rows-i : GF_NN_OUTPUT_ROWS; status=gf_nn_outputs(net,x+i*d,r,parallel,outputs,scratch); if (status!=GF_OK) return status;
+        for (j=0;j<r;++j) {
+            double one=0,*to=sum>0 ? &one : &total; size_t k;
+            for (k=0;k<o;++k) { double p=outputs[j*o+k],t=y[(i+j)*o+k],diff=p-t; if (!isfinite(t)) return GF_INVALID_ARGUMENT; if (!softmax) *to+=.5*diff*diff; else if (t>0) *to-=t*log(p>1e-15 ? p : 1e-15); }
+            if (sum>0) total+=one*weights[i+j];
+        }
+    }
+    if (!isfinite(total)) return GF_OVERFLOW;
+    *loss=total/(sum>0 ? sum : (double)rows); return GF_OK;
+}
 static gf_status fit(gf_dense_network *net, const double *x, const double *y, size_t rows,
                      const double *vx, const double *vy, size_t vr, const gf_fit_config *cfg,
                      gf_optimizer *opt, const gf_fit_hooks *hooks, const double *weights,
                      const double *val_weights, double *batch_weights, size_t weight_capacity, gf_random *stream, gf_fit_report *report,
                      double *scratch, size_t ns, size_t *indices, size_t ni) {
-    size_t needed,pred,train,params,d,o,batch,i,j,epoch,since=0; double *best,*bx,*by;
+    size_t needed,pred,train,params,d,o,batch,i,j,epoch,since=0,shared=0; const gf_parallel *parallel=NULL; double *best,*bx,*by;
     double best_loss=INFINITY,weight_sum=0; gf_random rng; gf_status status; gf_fit_report r;
     if (!x || !y || !cfg || !opt || !report || !scratch || !indices || !rows || !cfg->epochs || !cfg->batch_size ||
         !isfinite(cfg->learning_rate) || cfg->learning_rate<=0 || !isfinite(cfg->min_delta) || cfg->min_delta<0 ||
@@ -46,8 +61,12 @@ static gf_status fit(gf_dense_network *net, const double *x, const double *y, si
         (cfg->schedule==GF_RATE_STEP && (!cfg->step_every || !isfinite(cfg->step_factor) || cfg->step_factor<=0)) ||
         (vr && (!vx || !vy)) || (cfg->patience && !vr)) return GF_INVALID_ARGUMENT;
     status=gf_dense_fit_workspace(net,rows,cfg->batch_size,&needed); if (status!=GF_OK) return status;
-    if (ni<rows || ns<needed) return GF_BUFFER_TOO_SMALL;
     status=gf_dense_requirements(net,&pred,&train); if (status!=GF_OK) return status;
+    if (gf_parallel_workers(cfg->parallel)>1) {
+        parallel=cfg->parallel; status=gf_fit_workspace(net,rows,cfg->batch_size,net->layers[net->count-1].outputs,parallel,&needed); if (status!=GF_OK) return status;
+        status=gf_nn_step_size(net,cfg->batch_size<rows ? cfg->batch_size : rows,&shared); if (status!=GF_OK) return status;
+    }
+    if (ni<rows || ns<needed) return GF_BUFFER_TOO_SMALL;
     d=net->layers[0].inputs; o=net->layers[net->count-1].outputs; params=train-2*pred;
     if (rows>SIZE_MAX/d || rows>SIZE_MAX/o || vr>SIZE_MAX/d || vr>SIZE_MAX/o ||
         rows>SIZE_MAX/sizeof(size_t) || rows*d>SIZE_MAX/sizeof(double) || rows*o>SIZE_MAX/sizeof(double) ||
@@ -70,7 +89,7 @@ static gf_status fit(gf_dense_network *net, const double *x, const double *y, si
         }
         if (!isfinite(sum)) return GF_OVERFLOW;
     }
-    best=scratch+train+pred; bx=best+params; by=bx+batch*d; if (stream) rng=*stream; else gf_random_init(&rng,cfg->seed);
+    best=scratch+(shared ? shared : train+pred); bx=best+params; by=bx+batch*d; if (stream) rng=*stream; else gf_random_init(&rng,cfg->seed);
     memset(&r,0,sizeof r); r.best_loss=INFINITY; r.stop=GF_FIT_EPOCHS; r.has_validation=vr>0;
     for (epoch=0;epoch<cfg->epochs;++epoch) {
         double lr=cfg->learning_rate, total=0,monitored;
@@ -86,7 +105,10 @@ static gf_status fit(gf_dense_network *net, const double *x, const double *y, si
                 memcpy(by+j*o,y+indices[i+j]*o,o*sizeof(double));
                 if (weights) batch_weights[j]=(weights[indices[i+j]]/weight_sum)*(double)rows;
             }
-            if (weights && cfg->dropout>0)
+            if (gf_nn_worth(net,take,parallel)) {
+                gf_nn_step step; memset(&step,0,sizeof step); step.net=net; step.inputs=bx; step.batch=take; step.targets=by; step.weights=weights ? batch_weights : NULL;
+                step.rate=lr; step.dropout=cfg->dropout; step.random=&rng; step.optimizer=opt; step.parallel=parallel; status=gf_nn_step_run(&step,&loss,scratch,shared);
+            } else if (weights && cfg->dropout>0)
                 status=gf_dense_train_weighted_dropout(net,bx,take*d,by,take*o,batch_weights,take,take,lr,cfg->dropout,&rng,opt,&loss,scratch,train+pred);
             else if (weights)
                 status=gf_dense_train_weighted(net,bx,take*d,by,take*o,batch_weights,take,take,lr,opt,&loss,scratch,train);
@@ -102,7 +124,8 @@ static gf_status fit(gf_dense_network *net, const double *x, const double *y, si
         r.last_learning_rate=lr;
         monitored=r.last_train_loss;
         if (vr) {
-            if (val_weights) status=gf_dense_loss_weighted(net,vx,vr*d,vy,vr*o,val_weights,vr,vr,&r.last_validation_loss,scratch,pred);
+            if (parallel) status=shared_loss(net,vx,vy,val_weights,vr,parallel,by+batch*o,by+(batch+GF_NN_OUTPUT_ROWS)*o,&r.last_validation_loss);
+            else if (val_weights) status=gf_dense_loss_weighted(net,vx,vr*d,vy,vr*o,val_weights,vr,vr,&r.last_validation_loss,scratch,pred);
             else status=gf_dense_loss(net,vx,vr*d,vy,vr*o,vr,&r.last_validation_loss,scratch,pred);
             if (status==GF_OVERFLOW && epoch) { r.stop=GF_FIT_DIVERGED; break; }
             if (status!=GF_OK) return status;
@@ -148,4 +171,10 @@ gf_status gf_dense_fit_weighted(gf_dense_network *net, const double *x, const do
     if (!weights || (!val_weights && nvw)) return GF_INVALID_ARGUMENT;
     if (nw!=rows || (val_weights && nvw!=vr)) return GF_DIMENSION_MISMATCH;
     return fit(net,x,y,rows,vx,vy,vr,cfg,opt,hooks,weights,val_weights,batch_weights,nbw,NULL,report,scratch,ns,indices,ni);
+}
+gf_status gf_dense_fit_weighted_random(gf_dense_network *net, const double *x, const double *y, const double *weights, size_t rows,
+                                       const double *vx, const double *vy, const double *val_weights, size_t vr,
+                                       const gf_fit_config *cfg, gf_optimizer *opt, const gf_fit_hooks *hooks, gf_random *random,
+                                       gf_fit_report *report, double *scratch, size_t ns, size_t *indices, size_t ni, double *batch_weights, size_t nbw) {
+    return random ? fit(net,x,y,rows,vx,vy,vr,cfg,opt,hooks,weights,val_weights,batch_weights,nbw,random,report,scratch,ns,indices,ni) : GF_INVALID_ARGUMENT;
 }

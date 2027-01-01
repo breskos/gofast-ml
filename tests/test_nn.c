@@ -161,7 +161,7 @@ static void fit(void) {
     double w=0,b=0,x[]={-2,-1,0,1,2}, y[]={-3,-1,1,3,5},scratch[64],first[2],second[2];
     size_t indices[5],needed; gf_optimizer opt; gf_fit_report report;
     gf_dense_layer layer={1,1,&w,&b,GF_LINEAR,NULL,NULL}; gf_dense_network net={&layer,1};
-    gf_fit_config cfg={500,3,0,10,.03,0,.8,GF_RATE_CONSTANT,42,0};
+    gf_fit_config cfg={500,3,0,10,.03,0,.8,GF_RATE_CONSTANT,42,0,NULL};
     CHECK(gf_dense_fit_workspace(NULL,5,3,&needed)==GF_INVALID_ARGUMENT);
     CHECK(gf_dense_fit_workspace(&net,0,3,&needed)==GF_INVALID_ARGUMENT);
     CHECK(gf_dense_fit_workspace(&net,5,3,&needed)==GF_OK && needed==13);
@@ -190,7 +190,7 @@ static void fit(void) {
 static void fit_hooks(void) {
     double w=0,b=0,x[]={-1,1},y[]={-1,1},work[32]; size_t indices[2];
     gf_dense_layer layer={1,1,&w,&b,GF_LINEAR,NULL,NULL}; gf_dense_network n={&layer,1};
-    gf_fit_config config={5,1,0,0,.1,0,0,GF_RATE_CONSTANT,42,0};
+    gf_fit_config config={5,1,0,0,.1,0,0,GF_RATE_CONSTANT,42,0,NULL};
     gf_optimizer opt; gf_fit_report report; hook_state state={0,0}; gf_fit_hooks hooks={epoch_hook,NULL,&state};
     CHECK(gf_optimizer_init(&opt,GF_OPT_SGD,2,NULL,NULL)==GF_OK);
     CHECK(gf_dense_fit_with_hooks(&n,x,y,2,NULL,NULL,0,&config,&opt,&hooks,&report,work,32,indices,2)==GF_OK);
@@ -212,7 +212,7 @@ static void weighted(void) {
 static void weighted_fit(void) {
     double w=0,b=0,x[]={0,1},y[]={0,2},weights[]={1,3},batch_weights[2],work[32],loss;
     size_t indices[2]; gf_optimizer opt; gf_fit_report report;
-    gf_fit_config config={1,2,0,0,.1,0,0,GF_RATE_CONSTANT,42,0};
+    gf_fit_config config={1,2,0,0,.1,0,0,GF_RATE_CONSTANT,42,0,NULL};
     gf_dense_layer layer={1,1,&w,&b,GF_LINEAR,NULL,NULL}; gf_dense_network n={&layer,1};
     CHECK(gf_optimizer_init(&opt,GF_OPT_SGD,2,NULL,NULL)==GF_OK);
     CHECK(gf_dense_loss_weighted(&n,x,2,y,2,weights,2,2,&loss,work,32)==GF_OK && fabs(loss-1.5)<1e-14);
@@ -291,7 +291,7 @@ static void layer_norm_stacked_and_fit(void) {
     double *params[]={w1,w1+1,w1+2,w1+3,b1,b1+1,g1,g1+1,s1,s1+1,
                       w2,w2+1,w2+2,w2+3,b2,b2+1,g2,g2+1,s2,s2+1,w3,w3+1,b3};
     double before[23],gradient[23],restored[23]; size_t i,indices[2]; gf_optimizer opt; gf_fit_report report;
-    gf_fit_config config={4,2,2,0,.01,100,0,GF_RATE_CONSTANT,7,0};
+    gf_fit_config config={4,2,2,0,.01,100,0,GF_RATE_CONSTANT,7,0,NULL};
     gf_dense_layer layers[]={{2,2,w1,b1,GF_TANH,g1,s1},{2,2,w2,b2,GF_TANH,g2,s2},{2,1,w3,b3,GF_SIGMOID,NULL,NULL}};
     gf_dense_network n={layers,3};
     for (i=0;i<23;++i) {
@@ -337,7 +337,7 @@ static void dropout(void) {
     CHECK(gf_dense_train_dropout(&n,&x,1,&y,1,1,.1,.5,&rng,&opt,&loss,work,7)==GF_BUFFER_TOO_SMALL);
     {
         double inputs[]={0,1},targets[]={0,1}; size_t indices[2]; gf_fit_report report;
-        gf_fit_config config={2,1,0,0,.01,0,0,GF_RATE_CONSTANT,42,.5};
+        gf_fit_config config={2,1,0,0,.01,0,0,GF_RATE_CONSTANT,42,.5,NULL};
         CHECK(gf_optimizer_init(&opt,GF_OPT_SGD,4,NULL,NULL)==GF_OK);
         CHECK(gf_dense_fit(&n,inputs,targets,2,NULL,NULL,0,&config,&opt,&report,work,32,indices,2)==GF_OK);
         CHECK(report.epochs_completed==2 && opt.step==4);

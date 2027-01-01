@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-#include "gofast/batch_network.h"
+#include "nn_internal.h"
 #include <math.h>
 #include <string.h>
 
@@ -100,8 +100,8 @@ gf_status gf_batch_network_fit(gf_batch_network *net, const gf_regression_loss_c
                 if (w) bw[j] = w[row]*((double)rows/wsum);
             }
             builtin.target_count = take*width; builtin.weight_count = custom.weight_count = w ? take : 0; custom.rows = take;
-            status = gf_batch_network_train_with(net, bx, take*l.inputs, take, rate, opt, loss ? gf_regression_loss_batch_gradient : gf_dense_builtin_batch_gradient,
-                loss ? (void *)&custom : (void *)&builtin, &mean, work->doubles, l.train, work->offsets, work->offset_count, work->caches, work->cache_count);
+            status = gf_batch_network_step(net, bx, take*l.inputs, take, rate, opt, loss ? gf_regression_loss_batch_gradient : gf_dense_builtin_batch_gradient,
+                loss ? (void *)&custom : (void *)&builtin, cfg->parallel, &mean, work->doubles, l.train, work->offsets, work->offset_count, work->caches, work->cache_count);
             if (status == GF_OVERFLOW && epoch) { r.stop = GF_FIT_DIVERGED; break; }
             if (status != GF_OK) return status;
             total += mean*(double)take; i += take;

@@ -46,15 +46,15 @@ static void runs(const fixture *f) {
     static const double levels[] = {.2,.9};
     static const gf_regression_loss_config huber = {GF_LOSS_HUBER,.5,0,NULL,0}, quantile = {GF_LOSS_QUANTILE,0,0,levels,2}, gaussian = {GF_LOSS_GAUSSIAN,0,.5,NULL,0};
     static const run cases[] = { /* config: epochs, batch, patience, step_every, rate, min_delta, factor, schedule, seed, dropout */
-        {"adam","y_regression",2,GF_TANH,GF_LINEAR,0,0,0,GF_OPT_ADAM,0,0,{6,8,0,0,.02,0,0,GF_RATE_CONSTANT,11,0},NULL,2},
-        {"momentum","y_classes",3,GF_RELU,GF_SOFTMAX,0,0,0,GF_OPT_MOMENTUM,.01,0,{6,7,0,0,.05,0,0,GF_RATE_CONSTANT,11,0},NULL,3},
-        {"sgd","y_classes",3,GF_SIGMOID,GF_SIGMOID,0,1,0,GF_OPT_SGD,0,.05,{6,10,0,2,.5,0,.5,GF_RATE_STEP,11,0},NULL,3},
-        {"layer_norm","y_classes",3,GF_TANH,GF_SOFTMAX,1,0,1,GF_OPT_ADAM,0,0,{40,8,3,0,.1,0,0,GF_RATE_COSINE,11,0},NULL,3},
-        {"dropout","y_regression",2,GF_RELU,GF_LINEAR,0,0,0,GF_OPT_ADAM,0,0,{5,9,0,0,.02,0,0,GF_RATE_CONSTANT,11,.3},NULL,2},
-        {"dropout_norm","y_classes",3,GF_TANH,GF_SOFTMAX,1,1,1,GF_OPT_ADAM,0,0,{5,16,0,0,.02,.001,0,GF_RATE_CONSTANT,11,.5},NULL,3},
-        {"huber","y_regression",2,GF_TANH,GF_LINEAR,0,1,1,GF_OPT_ADAM,0,0,{6,8,0,0,.02,0,0,GF_RATE_CONSTANT,11,0},&huber,2},
-        {"quantile","y_regression",2,GF_TANH,GF_LINEAR,1,0,0,GF_OPT_ADAM,0,0,{6,8,0,0,.02,0,0,GF_RATE_CONSTANT,11,0},&quantile,2},
-        {"gaussian","y_single",2,GF_TANH,GF_LINEAR,0,0,1,GF_OPT_ADAM,0,0,{6,8,0,0,.02,0,0,GF_RATE_CONSTANT,11,0},&gaussian,1}};
+        {"adam","y_regression",2,GF_TANH,GF_LINEAR,0,0,0,GF_OPT_ADAM,0,0,{6,8,0,0,.02,0,0,GF_RATE_CONSTANT,11,0,NULL},NULL,2},
+        {"momentum","y_classes",3,GF_RELU,GF_SOFTMAX,0,0,0,GF_OPT_MOMENTUM,.01,0,{6,7,0,0,.05,0,0,GF_RATE_CONSTANT,11,0,NULL},NULL,3},
+        {"sgd","y_classes",3,GF_SIGMOID,GF_SIGMOID,0,1,0,GF_OPT_SGD,0,.05,{6,10,0,2,.5,0,.5,GF_RATE_STEP,11,0,NULL},NULL,3},
+        {"layer_norm","y_classes",3,GF_TANH,GF_SOFTMAX,1,0,1,GF_OPT_ADAM,0,0,{40,8,3,0,.1,0,0,GF_RATE_COSINE,11,0,NULL},NULL,3},
+        {"dropout","y_regression",2,GF_RELU,GF_LINEAR,0,0,0,GF_OPT_ADAM,0,0,{5,9,0,0,.02,0,0,GF_RATE_CONSTANT,11,.3,NULL},NULL,2},
+        {"dropout_norm","y_classes",3,GF_TANH,GF_SOFTMAX,1,1,1,GF_OPT_ADAM,0,0,{5,16,0,0,.02,.001,0,GF_RATE_CONSTANT,11,.5,NULL},NULL,3},
+        {"huber","y_regression",2,GF_TANH,GF_LINEAR,0,1,1,GF_OPT_ADAM,0,0,{6,8,0,0,.02,0,0,GF_RATE_CONSTANT,11,0,NULL},&huber,2},
+        {"quantile","y_regression",2,GF_TANH,GF_LINEAR,1,0,0,GF_OPT_ADAM,0,0,{6,8,0,0,.02,0,0,GF_RATE_CONSTANT,11,0,NULL},&quantile,2},
+        {"gaussian","y_single",2,GF_TANH,GF_LINEAR,0,0,1,GF_OPT_ADAM,0,0,{6,8,0,0,.02,0,0,GF_RATE_CONSTANT,11,0,NULL},&gaussian,1}};
     double *x = fixture_get(f,"x",150), *w = fixture_get(f,"weights",50); size_t i;
     for (i = 0; i < sizeof cases/sizeof *cases; ++i) {
         const run *c = cases+i; network n; gf_optimizer opt; double first[128], second[128], batch_weights[16], y[3]; gf_fit_report report; curve state; gf_fit_hooks hooks;
@@ -125,7 +125,7 @@ static void batch_fits(const fixture *f) {
     static const gf_regression_loss_config huber = {GF_LOSS_HUBER,.5,0,NULL,0}; double *x = fixture_get(f,"x",150), *w = fixture_get(f,"weights",50); int c;
     for (c = 0; c < 2; ++c) {
         const char *name = c ? "batch_fit_huber" : "batch_fit"; size_t k = c ? 2 : 3, j, np; double *t = fixture_get(f,c ? "y_regression" : "y_classes",50*k), *want, *stats;
-        gf_batchnorm_config bn[2] = {{.8,0,0,0,0},{.9,0,2,1,5}}; gf_fit_config cfg[2] = {{30,13,3,0,.05,0,0,GF_RATE_CONSTANT,12,0},{6,8,0,0,.03,0,0,GF_RATE_COSINE,12,0}};
+        gf_batchnorm_config bn[2] = {{.8,0,0,0,0},{.9,0,2,1,5}}; gf_fit_config cfg[2] = {{30,13,3,0,.05,0,0,GF_RATE_CONSTANT,12,0,NULL},{6,8,0,0,.03,0,0,GF_RATE_COSINE,12,0,NULL}};
         network n; gf_batchnorm norms[3]; gf_batch_layer layers[3]; gf_batch_network net; gf_optimizer opt; double gains[3][5], shifts[3][5], means[3][5], vars[3][5], first[128], second[128]; size_t offsets[16]; gf_batchnorm_cache caches[3]; gf_batch_fit_sizes sizes; gf_batch_fit_workspace ws; gf_fit_report report; losses state; gf_fit_hooks hooks;
         build(&n,k,GF_TANH,c ? GF_LINEAR : GF_SOFTMAX,0); CHECK_OK(gf_dense_initialize(&n.net,GF_INIT_AUTO,8));
         for (j = 0; j < 3; ++j) { CHECK_OK(gf_batchnorm_init(norms+j,c ? n.layers[j].inputs : n.layers[j].outputs,&bn[c],gains[j],shifts[j],means[j],vars[j])); layers[j].state = c || j < 2 ? norms+j : NULL; layers[j].normalize_inputs = c; layers[j].dropout = !c && j < 2 ? .2 : 0; }

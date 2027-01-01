@@ -10,7 +10,8 @@ extern "C" {
  * prediction and two quantile bounds against a single target. */
 typedef enum {
     GF_LOSS_SQUARED, GF_LOSS_ABSOLUTE, GF_LOSS_HUBER,
-    GF_LOSS_QUANTILE, GF_LOSS_GAUSSIAN, GF_LOSS_INTERVAL_SQUARED
+    GF_LOSS_QUANTILE, GF_LOSS_GAUSSIAN,
+    GF_LOSS_INTERVAL_SQUARED, GF_LOSS_INTERVAL_ABSOLUTE, GF_LOSS_INTERVAL_HUBER /* by the loss of the point */
 } gf_regression_loss_kind;
 typedef struct {
     gf_regression_loss_kind kind;
@@ -42,7 +43,8 @@ gf_status gf_regression_loss_batch_gradient(const double *outputs, size_t rows, 
                                              double *logit_gradients, void *user, double *total_loss);
 /* Epoch training for these regression losses. Supports shuffled minibatches,
  * learning-rate schedules, weights, validation, early stopping and hooks.
- * Dropout must be zero; layer normalization is supported. Targets have the
+ * Dropout and layer normalization are supported, and with config->parallel
+ * several threads; scratch is then that of gf_fit_workspace. Targets have the
  * width required by the loss, which may differ from network outputs. Best
  * validation weights are restored, but optimizer state is not rewound. All
  * arrays are caller-owned and distinct; errors may leave earlier updates. */

@@ -1,31 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "gofast/loss.h"
-#include <math.h>
+#include "nn_internal.h"
 #include <string.h>
 
-static gf_status sizes(const gf_dense_network *net,size_t rows,size_t batch,size_t targets,
-                       size_t *total,size_t *worker,size_t *params) {
-    size_t pred,train,d,o,sum,each; gf_status status;
-    if (!rows || !batch || !targets) return GF_INVALID_ARGUMENT;
-    status=gf_dense_requirements(net,&pred,&train); if (status!=GF_OK) return status;
-    status=gf_dense_custom_workspace(net,worker); if (status!=GF_OK) return status;
-    d=net->layers[0].inputs; o=net->layers[net->count-1].outputs; *params=train-2*pred;
-    if (batch>rows) batch=rows;
-    if (d>SIZE_MAX-targets || d+targets>SIZE_MAX-1 || o>SIZE_MAX/2) return GF_OVERFLOW;
-    each=d+targets+1;
-    if (batch>SIZE_MAX/each || *worker>SIZE_MAX-*params) return GF_OVERFLOW;
-    sum=*worker+*params;
-    if (batch*each>SIZE_MAX-sum) return GF_OVERFLOW;
-    sum+=batch*each;
-    if (2*o>SIZE_MAX-sum || sum+2*o>SIZE_MAX/sizeof(double)) return GF_OVERFLOW;
-    *total=sum+2*o; return GF_OK;
-}
-gf_status gf_regression_fit_workspace(const gf_dense_network *net,size_t rows,size_t batch,size_t targets,size_t *out) {
-    size_t total,worker,params; gf_status status;
-    if (!out) return GF_INVALID_ARGUMENT;
-    status=sizes(net,rows,batch,targets,&total,&worker,&params); if (status!=GF_OK) return status;
-    *out=total; return GF_OK;
-}
+gf_status gf_regression_fit_workspace(const gf_dense_network *net,size_t rows,size_t batch,size_t targets,size_t *out) { return gf_fit_workspace(net,rows,batch,targets,NULL,out); }
 static void save_parameters(gf_dense_network *net,double *storage,int restore) {
     size_t i,offset=0;
     for (i=0;i<net->count;++i) {
@@ -42,14 +20,17 @@ static void save_parameters(gf_dense_network *net,double *storage,int restore) {
 }
 static gf_status regression_validation(const gf_dense_network *net,const gf_regression_loss_config *config,
                                         const double *x,const double *y,const double *weights,size_t rows,size_t nt,
-                                        double *output,double *gradient,double *work,size_t work_count,double *result) {
-    size_t i,d=net->layers[0].inputs,o=net->layers[net->count-1].outputs; double sum=0,wsum=0,unweighted=0;
-    for (i=0;i<rows;++i) {
-        double loss,w=weights?weights[i]:1; gf_status status;
-        status=gf_dense_predict(net,x+i*d,d,output,o,work,work_count); if (status!=GF_OK) return status;
-        status=gf_regression_loss_evaluate(config,output,o,y+i*nt,nt,gradient,o,&loss); if (status!=GF_OK) return status;
-        sum+=w*loss; wsum+=w; unweighted+=loss;
-        if (!isfinite(sum) || !isfinite(wsum) || !isfinite(unweighted)) return GF_OVERFLOW;
+                                        const gf_parallel *parallel,double *outputs,double *gradient,double *work,double *result) {
+    size_t i,j,r,block=parallel?GF_NN_OUTPUT_ROWS:1,d=net->layers[0].inputs,o=net->layers[net->count-1].outputs; double sum=0,wsum=0,unweighted=0;
+    for (i=0;i<rows;i+=r) {
+        gf_status status; r=rows-i<block?rows-i:block;
+        status=gf_nn_outputs(net,x+i*d,r,parallel,outputs,work); if (status!=GF_OK) return status;
+        for (j=i;j<i+r;++j) {
+            double loss,w=weights?weights[j]:1;
+            status=gf_regression_loss_evaluate(config,outputs+(j-i)*o,o,y+j*nt,nt,gradient,o,&loss); if (status!=GF_OK) return status;
+            sum+=w*loss; wsum+=w; unweighted+=loss;
+            if (!isfinite(sum) || !isfinite(wsum) || !isfinite(unweighted)) return GF_OVERFLOW;
+        }
     }
     *result=wsum?sum/wsum:unweighted/(double)rows; return GF_OK;
 }
@@ -58,16 +39,17 @@ gf_status gf_regression_fit(gf_dense_network *net,const gf_regression_loss_confi
                              const double *vx,const double *vy,const double *vw,size_t vr,
                              const gf_fit_config *cfg,gf_optimizer *optimizer,const gf_fit_hooks *hooks,
                              gf_fit_report *report,double *scratch,size_t ns,size_t *indices,size_t ni) {
-    size_t needed,worker,params,pred,train,d,o,batch,i,j,epoch,since=0;
-    double *best,*bx,*by,*bw,*out,*gradient,weight_sum=0,best_loss=INFINITY;
+    size_t needed,pred,train,d,o,batch,i,j,epoch,since=0,step_size; const gf_parallel *parallel;
+    double *best,*bx,*by,*bw,*out,*gradient,*work,weight_sum=0,best_loss=INFINITY;
     gf_random rng; gf_status status; gf_fit_report r; gf_regression_loss_context context;
     if (!x || !y || !loss_config || !cfg || !optimizer || !report || !scratch || !indices || !rows || !nt ||
         !cfg->epochs || !cfg->batch_size || !isfinite(cfg->learning_rate) || cfg->learning_rate<=0 ||
-        !isfinite(cfg->min_delta) || cfg->min_delta<0 || cfg->dropout!=0 ||
+        !isfinite(cfg->min_delta) || cfg->min_delta<0 || !(cfg->dropout>=0 && cfg->dropout<1) ||
         cfg->schedule<GF_RATE_CONSTANT || cfg->schedule>GF_RATE_COSINE ||
         (cfg->schedule==GF_RATE_STEP && (!cfg->step_every || !isfinite(cfg->step_factor) || cfg->step_factor<=0)) ||
         (vr && (!vx || !vy)) || (!vr && vw) || (cfg->patience && !vr)) return GF_INVALID_ARGUMENT;
-    status=sizes(net,rows,cfg->batch_size,nt,&needed,&worker,&params); if (status!=GF_OK) return status;
+    parallel=gf_parallel_workers(cfg->parallel)>1?cfg->parallel:NULL;
+    status=gf_fit_workspace(net,rows,cfg->batch_size,nt,parallel,&needed); if (status!=GF_OK) return status;
     if (ns<needed || ni<rows) return GF_BUFFER_TOO_SMALL;
     status=gf_dense_requirements(net,&pred,&train); if (status!=GF_OK) return status;
     d=net->layers[0].inputs; o=net->layers[net->count-1].outputs;
@@ -79,9 +61,10 @@ gf_status gf_regression_fit(gf_dense_network *net,const gf_regression_loss_confi
     if (!isfinite(weight_sum)) return GF_OVERFLOW;
     if (weight_sum==0) return GF_INVALID_ARGUMENT;
     for (i=0;i<vr;++i) if (vw && (!isfinite(vw[i]) || vw[i]<0)) return GF_INVALID_ARGUMENT;
-    best=scratch+worker; bx=best+params; by=bx+batch*d; bw=by+batch*nt; out=bw+batch; gradient=out+o;
+    status=gf_nn_step_size(net,batch,&step_size); if (status!=GF_OK) return status;
+    best=scratch+step_size; bx=best+train-2*pred; by=bx+batch*d; bw=by+batch*nt; gradient=bw+batch; out=gradient+o; work=out+(parallel?GF_NN_OUTPUT_ROWS:1)*o;
     /* Validate loss shape and parameters before training without changing model. */
-    status=gf_dense_predict(net,x,d,out,o,scratch,worker); if (status!=GF_OK) return status;
+    status=gf_dense_predict(net,x,d,out,o,work,pred); if (status!=GF_OK) return status;
     { double l; status=gf_regression_loss_evaluate(loss_config,out,o,y,nt,gradient,o,&l); if (status!=GF_OK) return status; }
     context.loss=*loss_config; context.activation=net->layers[net->count-1].activation;
     context.targets_per_row=nt; context.weights=weights?bw:NULL; gf_random_init(&rng,cfg->seed);
@@ -100,7 +83,8 @@ gf_status gf_regression_fit(gf_dense_network *net,const gf_regression_loss_confi
                 if (weights) bw[j]=(weights[indices[i+j]]/weight_sum)*(double)rows;
             }
             context.targets=by; context.rows=take; context.weight_count=weights?take:0;
-            status=gf_dense_train_custom(net,bx,take*d,take,rate,optimizer,gf_regression_loss_gradient,&context,&loss,scratch,worker);
+            { gf_nn_step step; memset(&step,0,sizeof step); step.net=net; step.inputs=bx; step.batch=take; step.callback=gf_regression_loss_gradient; step.user=&context;
+              step.rate=rate; step.dropout=cfg->dropout; step.random=&rng; step.optimizer=optimizer; step.parallel=parallel; status=gf_nn_step_run(&step,&loss,scratch,step_size); }
             if (status==GF_OK && !isfinite(total+loss*(double)take)) status=GF_OVERFLOW;
             if (status==GF_OVERFLOW && epoch) { r.stop=GF_FIT_DIVERGED; break; }
             if (status!=GF_OK) return status;
@@ -109,7 +93,7 @@ gf_status gf_regression_fit(gf_dense_network *net,const gf_regression_loss_confi
         if (r.stop==GF_FIT_DIVERGED) break;
         r.last_train_loss=total/(double)rows; r.last_learning_rate=rate; monitored=r.last_train_loss;
         if (vr) {
-            status=regression_validation(net,loss_config,vx,vy,vw,vr,nt,out,gradient,scratch,worker,&r.last_validation_loss);
+            status=regression_validation(net,loss_config,vx,vy,vw,vr,nt,parallel,out,gradient,work,&r.last_validation_loss);
             if (status!=GF_OK) return status;
             monitored=r.last_validation_loss;
         }
