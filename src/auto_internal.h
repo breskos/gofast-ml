@@ -22,8 +22,10 @@ static inline void *take(arena *a, size_t count, size_t size, int top) {
 /* A score over some rows; items has n entries for the area under the curve. */
 double gf_auto_score_rows(const double *targets, size_t classes, const double *predictions, const size_t *rows, size_t n, gf_auto_score score, gf_score_item *items);
 /* An upper bound of the memory of a search; outputs is 1 for values. */
-gf_status gf_auto_memory_bound(size_t rows, size_t width, size_t outputs, int categorical, int timed, size_t *bytes);
+gf_status gf_auto_memory_bound(size_t rows, size_t width, size_t outputs, int categorical, int timed, const gf_auto_config *config, size_t *bytes);
 gf_status gf_auto_settings_bound(size_t rows, size_t width, size_t classes, const gf_auto_config *config, size_t *bytes);
+/* Folds that are trained at the same time. */
+size_t gf_auto_workers(const gf_auto_config *config);
 /* The memory of a forest at the low end of an arena, and its size. */
 gf_status gf_auto_forest_bytes(const gf_hoeffding_forest_config *config, size_t *bytes);
 gf_status gf_auto_forest_new(arena *a, const gf_hoeffding_forest_config *config, gf_hoeffding_forest **forest);

@@ -118,6 +118,12 @@ typedef struct {
      * number of operations, and equal seeds give equal choices. */
     double (*clock)(void *user);
     int (*should_stop)(void *user);   /* optional budget; keeps what is complete */
+    /* Optional: folds are trained at the same time, and the trees of the final
+     * model by several threads; the choice is the same as without. should_stop
+     * is then called from all of them. With a clock the folds follow one
+     * another, as times would depend on each other. Every worker up to the
+     * number of folds needs memory of its own. */
+    const gf_parallel *parallel;
     void (*on_epoch)(const gf_auto_epoch *epoch, void *user); /* optional */
     void *user;
 } gf_auto_config;

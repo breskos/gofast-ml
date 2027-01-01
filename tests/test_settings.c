@@ -4,6 +4,7 @@
 #include "support.h"
 #include "gofast/random.h"
 #include "gofast/records.h"
+#include "gofast/threads.h"
 enum { N = 500, T = 1000, D = 3 };
 static double x[T*D], y[T], clean[T]; static gf_auto_model m; static gf_auto_fit_report r; static void *memory; static gf_auto_data d; static gf_auto_config c; static size_t epochs_seen; static double last_loss;
 static gf_status fit(void) { size_t bytes; gf_status s; free(memory); memory = NULL; s = gf_auto_fit_memory(&d, &c, &bytes); if (s != GF_OK) return s; memory = malloc(bytes); CHECK(memory); return gf_auto_fit(&d, &c, memory, bytes, &m, &r); }
@@ -59,6 +60,16 @@ static void scores(void) {
     c.without_calibration = 1; c.clock = ticking; c.max_training_seconds = 100; CHECK_OK(fit()); CHECK_NEAR(r.results[0].measured.training_seconds, .75, 1e-9); c.max_training_seconds = .1; CHECK_STATUS(fit(), GF_END); CHECK(r.results[0].status == GF_AUTO_TRAIN_TOO_SLOW);
     c.max_training_seconds = 0; c.clock = NULL; memset(s, 0, sizeof s); s[0].learner = s[1].learner = GF_AUTO_LINEAR; s[1].balanced = 1; c.candidates = s; c.candidate_count = 2; CHECK_OK(fit()); CHECK(!r.results[0].weighted && r.results[1].weighted);
 }
+/* ---- threads ---- */
+static unsigned char *model_file(size_t *bytes) { unsigned char *file; size_t n; CHECK_OK(gf_auto_model_size(&m, bytes)); file = malloc(*bytes); CHECK(file); CHECK_OK(gf_auto_model_write(&m, file, *bytes, &n)); return file; }
+static int never(void *user) { (void)user; return 0; }
+static int at_once(void *user) { (void)user; return 1; }
+static void threads(void) { /* the same file with any number of them */
+    gf_parallel p; size_t bytes, i, k, na, nb; void *room; gf_random g; static double labels[T]; gf_random_init(&g, 31); for (i = 0; i < T; ++i) { y[i] = 2*x[i*D]+sin(2*x[i*D+1])+.3*gf_random_normal(&g); labels[i] = y[i] > 1 ? 2 : y[i] > -1; }
+    CHECK_OK(gf_threads_memory(4, &bytes)); room = malloc(bytes); CHECK(room); CHECK_OK(gf_threads_start(4, room, bytes, &p));
+    for (k = 0; k < 3; ++k) { unsigned char *a, *b; gf_auto_fit_report first; reset(k == 1 ? 3 : 0); d.rows = T; if (k == 1) { d.targets = labels; c.score = GF_AUTO_SCORE_MACRO_AUC; } if (k == 2) { static double when[T]; for (i = 0; i < T; ++i) when[i] = (double)i; d.times = when; } c.without_ensembles = c.without_calibration = c.without_intervals = c.without_tuning = 0; c.trials = 4; c.folds = k ? 5 : 2; /* more threads than folds, and fewer */ CHECK_OK(fit()); a = model_file(&na); first = r; c.parallel = &p; c.should_stop = never; CHECK_OK(fit()); b = model_file(&nb); CHECK(na == nb && !memcmp(a, b, na)); for (i = 0; i < r.count; ++i) CHECK(r.results[i].measured.mean == first.results[i].measured.mean || (isnan(r.results[i].measured.mean) && isnan(first.results[i].measured.mean))); free(a); free(b); }
+    c.should_stop = at_once; CHECK_STATUS(fit(), GF_CANCELLED); gf_threads_stop(&p); free(room);
+}
 /* ---- records ---- */
 enum { ROWS = 600, F = 5 };
 static char text[ROWS][F][32]; static gf_text_span cells[ROWS*F]; static gf_records data; static gf_records_config rc; static gf_records_model rm; static gf_records_report rr; static gf_records_column columns[F];
@@ -85,4 +96,4 @@ static void series(void) {
     { gf_records_rule wrong = rule; wrong.column = "shop"; rc.rules = &wrong; CHECK_BAD(fit_records()); wrong.column = "heat"; wrong.monotone = 3; CHECK_BAD(fit_records()); rc.rule_count = 0; }
     { gf_records_class_weight w[2] = {{"no",30},{"yes",1}}; size_t label[2]; rc.target = "open"; rc.task = GF_RECORDS_CLASSIFICATION; rc.search.without_trees = 1; rc.without_encoding_search = 1; for (k = 0; k < 2; ++k) { gf_records_prediction p; double out[2]; char t[400]; rc.class_weights = w; rc.class_weight_count = k ? 2 : 0; CHECK_OK(fit_records()); for (label[k] = 0, i = 0; i < ROWS; ++i) { CHECK_OK(gf_records_predict(&rm, NULL, cells+i*F, F, out, 2, &p, scratch, 40000, t, sizeof t)); label[k] += p.label.length == 2; } } printf("  no: %lu, weighted %lu\n", (unsigned long)label[0], (unsigned long)label[1]); CHECK(label[1] > label[0]+ROWS/2); w[0].label = "maybe"; CHECK_BAD(fit_records()); }
 }
-int main(void) { puts("candidates:"); candidates(); losses(); constraints(); { gf_random g; size_t i; gf_random_init(&g, 4); for (i = 0; i < T*D; ++i) x[i] = gf_random_normal(&g); } scores(); series(); free(memory); puts("settings tests passed"); return 0; }
+int main(void) { puts("candidates:"); candidates(); losses(); constraints(); { gf_random g; size_t i; gf_random_init(&g, 4); for (i = 0; i < T*D; ++i) x[i] = gf_random_normal(&g); } scores(); threads(); series(); free(memory); puts("settings tests passed"); return 0; }

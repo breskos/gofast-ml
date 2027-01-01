@@ -366,7 +366,7 @@ static gf_status fit(state *s, gf_records_model *m) {
     for (f = 0; f < d->fields; ++f) { const profile *p = &s->profiles[f]; size_t o, widest = 0; if (!p->input) continue; ++r->inputs; chosen[f] = p->options[0]; for (o = 0; o < p->option_count; ++o) { size_t w = option_width(s, p, &r->columns[f], p->options[o]); if (w > widest) widest = w; } width += widest; }
     if (!r->inputs) return GF_DIMENSION_MISMATCH;
     width += 2*(s->derived_count+1); if (s->c->search.forest) TRY(gf_auto_forest_bound(d->rows, width, s->classes, s->c->search.forest, &bound)); else bound = 0;
-    if (!s->c->search.forest || !s->c->without_encoding_search) { size_t search; TRY(gf_auto_memory_bound(d->rows, width, s->classes ? s->classes : 1, 1, s->times != NULL, &search)); if (search > bound) bound = search; TRY(gf_auto_settings_bound(d->rows, width, s->classes, &s->c->search, &search)); bound += search; }
+    if (!s->c->search.forest || !s->c->without_encoding_search) { size_t search; TRY(gf_auto_memory_bound(d->rows, width, s->classes ? s->classes : 1, 1, s->times != NULL, &s->c->search, &search)); if (search > bound) bound = search; TRY(gf_auto_settings_bound(d->rows, width, s->classes, &s->c->search, &search)); bound += search; }
     need = bound+d->rows*(width+8)*8+width+temporary(d->rows, largest)+4*total+65536; /* on top of what is in use */
     if (a->high-a->low < need) { r->needed = s->bytes-(a->high-a->low)+need; return GF_BUFFER_TOO_SMALL; }
     NEW(inputs, d->fields); if (!s->c->without_encoding_search) TRY(choose_encodings(s, chosen, inputs));

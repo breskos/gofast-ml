@@ -34,6 +34,7 @@ typedef struct {
     size_t *train, *test; double *oof;           /* results x rows x outputs */
     size_t *fold_of;                             /* fold that tests a row, or NONE */
     const double *balance; gf_score_item *items; /* for the area under the curve */
+    int nested;                                  /* inside a task, which starts no others */
     recipe own[GF_AUTO_MAX_CANDIDATES]; size_t member; /* of the final model, NONE before */
     const recipe *use[SLOTS]; int weighted[SLOTS]; recipe tuned; /* two more places for tuning */
 } search;
@@ -163,7 +164,7 @@ static gf_status fit_trees(search *s, const gf_auto_settings *r, double *x, doub
     TRY(gf_gbdt_quantile_bins_fit(&map, x, n, m->width, 256, categorical, edges, m->width*255, counts, m->width, missing, m->width, values, sample));
     if (n <= SIZE_MAX/m->width) { uint8_t *bins; size_t cells; NEW(bins, n*m->width); TRY(gf_gbdt_bin_map_encode(&map, x, n, m->width, categorical, bins, n*m->width, &map)); TRY(gf_gbdt_histogram_workspace(n, m->width, r->depth, &cells)); NEW(c.histograms, cells); c.histogram_count = cells; }
     c.rounds = r->rounds; c.max_depth = r->depth; c.min_leaf = least; c.learning_rate = r->learning_rate; c.l2 = r->l2; c.subsample = r->subsample; c.column_sample = r->column_sample; c.seed = seed; c.bin_map = &map;
-    if (r->loss) { c.loss = GF_GBDT_QUANTILE; c.quantile_alpha = .5; }
+    c.parallel = s->nested ? NULL : s->c.parallel; if (r->loss) { c.loss = GF_GBDT_QUANTILE; c.quantile_alpha = .5; }
     if (s->d->monotone) { c.monotone = monotone; c.monotone_count = m->width; }
     if (categorical) { c.categorical = categorical; c.categorical_count = m->width; c.category_storage = codes; c.category_capacity = code_count; }
     if (held) { memset(&v, 0, sizeof v); v.data = x+n*m->width; v.targets = y+n; v.weights = w+n; v.rows = held; NEW(v.scores, held*s->outputs); v.score_capacity = held*s->outputs; c.validation = &v; }
@@ -306,25 +307,44 @@ static uint64_t seed_for(const search *s, size_t rung, size_t candidate, size_t 
     return s->c.seed ^ (uint64_t)(rung+2) << 48 ^ (uint64_t)(candidate+1) << 32 ^ (uint64_t)(fold+1)*UINT64_C(0x2545f4914f6cdd1d);
 }
 static int stopped(const search *s) { return s->c.should_stop && s->c.should_stop(s->c.user); }
+typedef struct { search *s; size_t index, rung, size; double *scores, *oof; size_t *trained, *tested; gf_auto_candidate first; double seconds, latency; unsigned char *memory; size_t each; gf_status *states; } fold_job;
+/* Trains and tests one fold in the arena of s. */
+static gf_status run_fold(search *s, fold_job *j, size_t f) {
+    arena *a = s->a; gf_auto_member m; size_t train, test, i, mark = a->low; double *scratch, begin = 0; gf_status status;
+    if (stopped(s)) return GF_CANCELLED;
+    fold_rows(s, f, j->size, &train, &test); if (train < 2 || !test) return GF_INVALID_ARGUMENT;
+    if (s->c.clock) begin = s->c.clock(s->c.user);
+    TRY(fit_member(s, s->use[j->index], s->weighted[j->index], s->train, train, seed_for(s, j->rung, j->index, f), &m));
+    if (s->c.clock) j->seconds += s->c.clock(s->c.user)-begin;
+    j->trained[f] = train; j->tested[f] = test; if (!f) measure(s, &m, a->low-mark, &j->first);
+    NEW(scratch, gf_auto_member_scratch(&m)); if (s->c.clock) begin = s->c.clock(s->c.user);
+    for (i = 0; i < test; ++i) TRY(run_member(&m, s->d->classes, s->d->inputs+s->test[i]*s->d->features, j->oof+s->test[i]*s->outputs, scratch));
+    if (s->c.clock) j->latency += (s->c.clock(s->c.user)-begin)/(double)test;
+    j->scores[f] = score_rows(s, j->oof, s->test, test, s->c.score); a->low = mark; return GF_OK;
+}
+static void fold_task(void *context, size_t f, size_t worker) { /* with rows and memory of its own */
+    fold_job *j = (fold_job *)context; search s = *j->s; arena block, *a = &block; size_t n = s.d->rows; if (gf_parallel_workers(s.c.parallel) > s.c.folds) worker = f; /* a place per fold, if that is less */
+    a->base = j->memory+worker*j->each; a->low = 0; a->high = j->each; s.a = a; s.nested = 1;
+    s.train = take(a, n, sizeof *s.train, 1); s.test = take(a, n, sizeof *s.test, 1); s.items = take(a, s.c.score == GF_AUTO_SCORE_MACRO_AUC ? n : 1, sizeof *s.items, 1);
+    j->states[f] = s.train && s.test && s.items ? run_fold(&s, j, f) : GF_BUFFER_TOO_SMALL;
+}
 /* Cross-validates one candidate and keeps its out-of-fold predictions. */
 static gf_status evaluate(search *s, size_t index, size_t rung, size_t size, double *scores, gf_auto_result *out) {
-    arena *a = s->a; size_t f, i, mark = a->low, used = 0; double latency = 0, begin = 0, seconds = 0, trained = 0; double *oof = s->oof+index*s->d->rows*s->outputs; gf_status status;
-    for (f = 0; f < s->c.folds; ++f) {
-        gf_auto_member m; size_t train, test; double *scratch;
-        if (stopped(s)) return GF_CANCELLED;
-        fold_rows(s, f, size, &train, &test); if (train < 2 || !test) return GF_INVALID_ARGUMENT;
-        if (s->c.clock) begin = s->c.clock(s->c.user);
-        TRY(fit_member(s, s->use[index], s->weighted[index], s->train, train, seed_for(s, rung, index, f), &m));
-        if (s->c.clock) seconds += s->c.clock(s->c.user)-begin;
-        trained += (double)train; if (!f) measure(s, &m, a->low-mark, &out->measured);
-        NEW(scratch, gf_auto_member_scratch(&m)); if (s->c.clock) begin = s->c.clock(s->c.user);
-        for (i = 0; i < test; ++i) TRY(run_member(&m, s->d->classes, s->d->inputs+s->test[i]*s->d->features, oof+s->test[i]*s->outputs, scratch));
-        if (s->c.clock) latency += (s->c.clock(s->c.user)-begin)/(double)test;
-        scores[f] = score_rows(s, oof, s->test, test, s->c.score); used += test; a->low = mark;
+    arena *a = s->a; fold_job j; size_t f, k = s->c.folds, mark = a->low, high = a->high, workers = gf_auto_workers(&s->c), used = 0; double trained = 0; gf_status status = GF_OK;
+    memset(&j, 0, sizeof j); j.s = s; j.index = index; j.rung = rung; j.size = size; j.scores = scores; j.oof = s->oof+index*s->d->rows*s->outputs; j.first = out->measured; TOP(j.trained, k); TOP(j.tested, k); TOP(j.states, k);
+    if (stopped(s)) { a->high = high; return GF_CANCELLED; }
+    if (workers > 1) {
+        j.each = (a->high-a->low)/workers/sizeof(unit)*sizeof(unit); j.memory = a->base+a->low; gf_parallel_run(s->c.parallel, k, fold_task, &j);
+        for (f = k; f > 0; --f) if (j.states[f-1] != GF_OK) status = j.states[f-1];
+        if (status == GF_BUFFER_TOO_SMALL) workers = 1; /* one after the other needs less */
     }
-    summarize(scores, s->c.folds, &out->measured.mean, &out->measured.standard_deviation); out->measured.rows = s->d->times ? size : used; out->measured.available = 1;
-    if (s->c.clock) { out->measured.latency_seconds = fmax(latency/(double)s->c.folds, 0); out->measured.training_seconds = fmax(seconds/trained*(double)s->d->rows, 0); } /* in proportion to the rows */
-    return GF_OK;
+    if (workers < 2) for (status = GF_OK, f = 0; f < k && status == GF_OK; ++f) status = run_fold(s, &j, f);
+    if (status != GF_OK) { a->low = mark; a->high = high; return status; }
+    for (f = 0; f < k; ++f) { used += j.tested[f]; trained += (double)j.trained[f]; }
+    out->measured.latency_seconds = j.first.latency_seconds; out->measured.model_bytes = j.first.model_bytes;
+    summarize(scores, k, &out->measured.mean, &out->measured.standard_deviation); out->measured.rows = s->d->times ? size : used; out->measured.available = 1;
+    if (s->c.clock) { out->measured.latency_seconds = fmax(j.latency/(double)k, 0); out->measured.training_seconds = fmax(j.seconds/trained*(double)s->d->rows, 0); } /* in proportion to the rows */
+    a->high = high; return GF_OK;
 }
 static size_t tested_rows(const search *s, size_t *rows) {
     size_t i, n = 0; for (i = 0; i < s->d->rows; ++i) if (s->fold_of[i] != NONE) rows[n++] = i;
@@ -501,12 +521,14 @@ static gf_status check(const gf_auto_data *d, const gf_auto_config *in, gf_auto_
     return GF_OK;
 }
 /* width counts every column after encoding. */
-gf_status gf_auto_memory_bound(size_t rows, size_t width, size_t k, int categorical, int timed, size_t *bytes) {
+size_t gf_auto_workers(const gf_auto_config *c) { size_t n = gf_parallel_workers(c->parallel), folds = c->folds ? c->folds : 5; return c->clock ? 1 : n < folds ? n : folds; }
+gf_status gf_auto_memory_bound(size_t rows, size_t width, size_t k, int categorical, int timed, const gf_auto_config *config, size_t *bytes) {
     double n = (double)rows, w = (double)width, o = (double)k, boosted = o > 2 ? o : 1, leaves = (double)leaf_limit(rows), small = leaves < 32 ? leaves : 32, big = rows >= 300 ? 800*leaves : 0, nodes, meta = 3*o, one, total;
     nodes = boosted*2*(big > 200*small ? big : 200*small)*(double)sizeof(gf_tree_node)+boosted*800*(double)sizeof(gf_tree)+(categorical ? boosted*(big > 200*small ? big : 200*small)*32*4 : 0);
     one = nodes+n*w+8*(3*n*w+11*768*w+2*n+n*(4+2*o)+w*300+w*1300+(64+w)*o*40+w*w*4+70000)+w*o*8*30;               /* one member while it trains */
     total = nodes*2+one+8*(SLOTS*n*o+8*n+4*o+2*n*o)+8*n*(8*o+12)+meta*meta*200+8*n*3*o; /* two finished members, search state, calibration and stacking */
     if (timed || k > 2) total += 8*n*o*4;
+    total += one*(double)(gf_auto_workers(config)-1);
     total = total*1.05+65536; if (!(total < (double)(SIZE_MAX/2))) return GF_OVERFLOW;
     *bytes = rounded((size_t)total); return GF_OK;
 }
@@ -526,7 +548,7 @@ gf_status gf_auto_settings_bound(size_t rows, size_t width, size_t classes, cons
         total += 2*model; if (work+model > most) most = work+model;
     }
     if (c->ensemble) total += 8*(members*members*(k*k+8)+n*(members+k+4))+members*members*400; /* stacking */
-    total = (total+most)*1.05; if (!(total < (double)(SIZE_MAX/4))) return GF_OVERFLOW;
+    total = (total+most*(double)gf_auto_workers(c))*1.05; if (!(total < (double)(SIZE_MAX/4))) return GF_OVERFLOW;
     *bytes = rounded((size_t)total); return GF_OK;
 }
 gf_status gf_auto_fit_memory(const gf_auto_data *d, const gf_auto_config *config, size_t *bytes) {
@@ -535,7 +557,7 @@ gf_status gf_auto_fit_memory(const gf_auto_data *d, const gf_auto_config *config
     TRY(check(d, config, &c));
     for (f = 0; f < d->features; ++f) { size_t top = 1; if (d->categorical && d->categorical[f]) { for (i = 0; i < d->rows; ++i) { double x = d->inputs[i*d->features+f]; if (x >= (double)top) top = (size_t)x+1; } } width += top+1; }
     if (c.forest) return gf_auto_forest_bound(d->rows, width, d->classes, c.forest, bytes);
-    { size_t extra; TRY(gf_auto_memory_bound(d->rows, width, d->classes ? d->classes : 1, d->categorical != NULL, d->times != NULL, bytes)); TRY(gf_auto_settings_bound(d->rows, width, d->classes, &c, &extra)); if (extra > SIZE_MAX-*bytes) return GF_OVERFLOW; *bytes += extra; return GF_OK; }
+    { size_t extra; TRY(gf_auto_memory_bound(d->rows, width, d->classes ? d->classes : 1, d->categorical != NULL, d->times != NULL, &c, bytes)); TRY(gf_auto_settings_bound(d->rows, width, d->classes, &c, &extra)); if (extra > SIZE_MAX-*bytes) return GF_OVERFLOW; *bytes += extra; return GF_OK; }
 }
 gf_status gf_auto_fit(const gf_auto_data *d, const gf_auto_config *config, void *memory, size_t bytes, gf_auto_model *model, gf_auto_fit_report *report) {
     arena block, *a = &block; search s; gf_auto_config c; gf_auto_fit_report r; gf_auto_model m; gf_calibration calibration; gf_auto_candidate *cands; gf_auto_candidate_report *marks; gf_auto_choice choice; gf_auto_choice_config rule;

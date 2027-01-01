@@ -2,6 +2,7 @@
 #ifndef GOFAST_GBDT_H
 #define GOFAST_GBDT_H
 #include "gofast/gofast.h"
+#include "gofast/parallel.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -162,9 +163,12 @@ typedef struct {
      * times faster, by computing one of two children from its parent. Needs a
      * bin_map with binned and has_missing. Results differ in rounding only. */
     double *histograms; size_t histogram_count;
+    /* Optional, with histograms: features and rows are shared out among the
+     * threads of the caller. The trees are the same for every number of them. */
+    const gf_parallel *parallel;
 } gf_gbdt_train_config;
 typedef struct { size_t node, begin, end, depth, histogram; double lower_bound, upper_bound; } gf_gbdt_train_frame;
-/* A bounded, single-threaded histogram training subset for squared-error or
+/* Histogram training for squared-error or
  * quantile
  * regression (classes=0) or classification (classes>=2). Classification
  * targets are integer class indices. Multiclass training needs one tree per
