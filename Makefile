@@ -33,7 +33,7 @@ COVERAGE = $(BUILD)/coverage
 COVERAGE_BINARIES = $(COVERAGE)/$(notdir $(firstword $(TESTS))) \
 	$(patsubst $(BUILD)/%,-object=$(COVERAGE)/%,$(wordlist 2,999,$(TESTS)) $(OBJECTS))
 
-.PHONY: all test cli check-cli bench embedded-size install examples sanitize coverage coverage-report clean
+.PHONY: all test cli check-cli bench embedded-size device onnx-models install examples sanitize coverage coverage-report clean
 .SECONDARY:
 all: $(BUILD)/libgofast.a
 
@@ -74,6 +74,15 @@ bench: $(BUILD)/bench
 # Code size of the embedded profile, compiled with clang for a Cortex-M4.
 embedded-size:
 	sh tools/embedded/size.sh
+
+# The same program here and on an emulated Cortex-M4F; needs an Arm compiler and QEMU.
+device:
+	sh tools/device/run.sh
+# One ONNX file per kind of model with its outputs, for tools/onnxruntime/check.py.
+onnx-models: $(BUILD)/libgofast.a
+	mkdir -p $(BUILD)/onnx
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLOAT) $(WARN) tools/onnxruntime/models.c $(BUILD)/libgofast.a -lm -o $(BUILD)/onnx-models
+	$(BUILD)/onnx-models $(BUILD)/onnx
 
 test: $(TESTS)
 	@set -e; for test in $(TESTS); do ./$$test; done

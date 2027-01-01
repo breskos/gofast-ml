@@ -12,7 +12,8 @@ static double expected(const gf_series_feature *f, size_t who, double target, si
     if (f->kind == GF_SERIES_LAG) return n >= f->steps ? v[n-f->steps] : NAN;
     if (f->kind == GF_SERIES_DIFFERENCE) return n > f->steps ? v[n-1]-v[n-1-f->steps] : NAN;
     if (f->steps) { if (n < f->steps) return NAN; from = n-f->steps; } else { if (!n || t[0] > target-f->distance) return NAN; for (from = 0; t[from] < target-f->distance; ++from) if (from+1 == n) { ++from; break; } }
-    for (i = from; i < n; ++i) if (!isnan(v[i])) { sum += v[i]; low = fmin(low, v[i]); high = fmax(high, v[i]); ++k; } if (!k) return NAN;
+    for (i = from; i < n; ++i) if (!isnan(v[i])) { sum += v[i]; low = fmin(low, v[i]); high = fmax(high, v[i]); ++k; }
+    if (!k) return NAN;
     mean = sum/(double)k; for (i = from; i < n; ++i) if (!isnan(v[i])) square += (v[i]-mean)*(v[i]-mean);
     return f->kind == GF_SERIES_MEAN ? mean : f->kind == GF_SERIES_MIN ? low : f->kind == GF_SERIES_MAX ? high : k > 1 ? sqrt(square/(double)(k-1)) : NAN;
 }
@@ -25,7 +26,8 @@ static void series(void) {
     gf_random_init(&g, 8); memset(f, 0, sizeof f); for (i = 0; i < N; ++i) { times[i] = (double)i/2+(i%4 ? 0 : -.25); entity[i] = i%3 == 2; values[i*D] = gf_random_normal(&g); values[i*D+1] = i%5 ? gf_random_uniform(&g) : NAN; } for (i = 1; i < N; ++i) if (times[i] < times[i-1]) times[i] = times[i-1];
     f[0].steps = 1; f[1].steps = 4; f[1].source = 1; f[2].kind = GF_SERIES_DIFFERENCE; f[2].steps = 2; for (i = 3; i < 7; ++i) { f[i].kind = (gf_series_kind)(GF_SERIES_MEAN+(int)i-3); f[i].steps = 5; f[i].source = 1; } for (i = 7; i < 11; ++i) { f[i].kind = (gf_series_kind)(GF_SERIES_MEAN+(int)i-7); f[i].distance = 3; }
     for (i = 0; i < N; ++i) for (k = 0; k < 2; ++k) { size_t j; CHECK_OK(gf_series_compute(times, entity, values, N, D, k, times[i]+.1, f, 11, out, 11, scratch, N)); for (j = 0; j < 11; ++j) CHECK_NEAR(out[j], expected(&f[j], k, times[i]+.1, N), 1e-12); }
-    for (i = 0; i < N; ++i) shuffled[i] = (double)(i*37%20); CHECK_OK(gf_series_order(shuffled, N, order, N)); for (i = 1; i < N; ++i) CHECK(shuffled[order[i-1]] < shuffled[order[i]] || (shuffled[order[i-1]] == shuffled[order[i]] && order[i-1] < order[i]));
+    for (i = 0; i < N; ++i) shuffled[i] = (double)(i*37%20);
+    CHECK_OK(gf_series_order(shuffled, N, order, N)); for (i = 1; i < N; ++i) CHECK(shuffled[order[i-1]] < shuffled[order[i]] || (shuffled[order[i-1]] == shuffled[order[i]] && order[i-1] < order[i]));
     CHECK_BAD(gf_series_order(NULL, N, order, N)); CHECK_STATUS(gf_series_order(shuffled, N, order, 3), GF_BUFFER_TOO_SMALL); CHECK_STATUS(gf_series_order(shuffled, SIZE_MAX, order, 3), GF_OVERFLOW); shuffled[3] = NAN; CHECK_BAD(gf_series_order(shuffled, N, order, N));
 #define COMPUTE(rows, feature, nf, no, ns) gf_series_compute(times, entity, values, rows, D, 0, 20, feature, nf, out, no, scratch, ns)
     CHECK_BAD(COMPUTE(N, NULL, 1, 1, N)); CHECK_STATUS(COMPUTE(SIZE_MAX, f, 1, 1, N), GF_OVERFLOW); CHECK_STATUS(COMPUTE(N, f, 2, 1, N), GF_DIMENSION_MISMATCH); CHECK_STATUS(COMPUTE(N, f, 1, 1, 3), GF_BUFFER_TOO_SMALL);
