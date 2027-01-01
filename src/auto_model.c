@@ -27,8 +27,8 @@ void gf_archive_trees(gf_archive *a, gf_gbdt *g, size_t width, size_t classes) {
         for (j = 0; j < t.category_count && a->status == GF_OK; ++j) { uint32_t c = a->reading ? 0 : (uint32_t)codes[j]; gf_archive_u32(a, &c); if (c > 254) gf_archive_fail(a, GF_INVALID_FORMAT); if (a->reading && codes) codes[j] = (int32_t)c; }
     }
 }
-void gf_archive_network(gf_archive *a, gf_dense_network *net, size_t width, size_t outputs, size_t *largest) {
-    size_t i, in = width; gf_dense_layer *layers = net->layers; gf_archive_size(a, &net->count, 16); if (!net->count) { gf_archive_fail(a, GF_INVALID_FORMAT); return; }
+size_t gf_archive_network(gf_archive *a, gf_dense_network *net, size_t width, size_t outputs, size_t *largest) {
+    size_t i, in = width; gf_dense_layer *layers = net->layers; gf_archive_size(a, &net->count, 16); if (!net->count) { gf_archive_fail(a, GF_INVALID_FORMAT); return 0; }
     if (a->reading) { layers = gf_archive_take(a, net->count, sizeof *layers); net->layers = layers; }
     *largest = width;
     for (i = 0; i < net->count && a->status == GF_OK; ++i) {
@@ -38,9 +38,11 @@ void gf_archive_network(gf_archive *a, gf_dense_network *net, size_t width, size
         { int norm = l.gain != NULL; const double *gain = l.gain, *shift = l.shift; gf_archive_int(a, &norm, i+1 < net->count); if (norm) { gf_archive_doubles(a, &gain, l.outputs, 0); gf_archive_doubles(a, &shift, l.outputs, 0); l.gain = (double *)(uintptr_t)gain; l.shift = (double *)(uintptr_t)shift; } }
         w = l.weights; b = l.biases; gf_archive_doubles(a, &w, product(a, l.inputs, l.outputs), 0); gf_archive_doubles(a, &b, l.outputs, 0); l.weights = (double *)(uintptr_t)w; l.biases = (double *)(uintptr_t)b; if (a->reading && layers) layers[i] = l;
     }
-    if (a->status == GF_OK && a->reading) { size_t p, t; if (in != outputs || (layers && gf_dense_requirements(net, &p, &t) != GF_OK)) gf_archive_fail(a, GF_INVALID_FORMAT); }
+    if (a->status == GF_OK && a->reading) { size_t p, t; if ((outputs ? in != outputs : in != 1 && in != 3) || (layers && gf_dense_requirements(net, &p, &t) != GF_OK)) gf_archive_fail(a, GF_INVALID_FORMAT); }
+    return in;
 }
-static size_t walk_member(gf_archive *a, gf_auto_member *m, size_t features, size_t classes) {
+/* outputs is the number of values of a network. */
+static size_t walk_member(gf_archive *a, gf_auto_member *m, size_t features, size_t classes, size_t *outputs) {
     int learner = (int)m->learner; size_t k = classes ? classes : 1, scratch;
     gf_archive_int(a, &learner, GF_AUTO_FOREST); if (learner == GF_AUTO_COMBINED) gf_archive_fail(a, GF_INVALID_FORMAT);
     m->learner = (gf_auto_learner)learner; gf_archive_int(a, &m->native, 1); gf_archive_size(a, &m->inputs, features); gf_archive_size(a, &m->width, LIMIT); if (!m->inputs || !m->width) gf_archive_fail(a, GF_INVALID_FORMAT);
@@ -53,7 +55,7 @@ static size_t walk_member(gf_archive *a, gf_auto_member *m, size_t features, siz
     if (m->learner == GF_AUTO_LINEAR) { gf_archive_doubles(a, &m->weights, product(a, m->width, k), 0); gf_archive_doubles(a, &m->biases, k, 0); }
     else if (m->learner == GF_AUTO_TREES) gf_archive_trees(a, &m->trees, m->width, classes);
     else if (m->learner == GF_AUTO_FOREST) { gf_auto_forest_walk(a, &m->forest, m->width, classes); scratch += k; }
-    else gf_archive_network(a, &m->network, m->width, k, &scratch);
+    else *outputs = gf_archive_network(a, &m->network, m->width, classes, &scratch);
     return scratch;
 }
 void gf_archive_calibration(gf_archive *a, gf_calibration *c, size_t k) {
@@ -62,10 +64,10 @@ void gf_archive_calibration(gf_archive *a, gf_calibration *c, size_t k) {
     else { gf_archive_doubles(a, &c->slope, cal, 0); gf_archive_doubles(a, &c->intercept, cal, 0); }
 }
 void gf_auto_model_walk(gf_archive *a, gf_auto_model *m) {
-    size_t i, k, need = 0; if (a->reading) memset(m, 0, sizeof *m);
+    size_t i, k, need = 0, outputs = 1; int interval = m->has_interval ? 1+(m->interval_learned != 0) : 0; if (a->reading) memset(m, 0, sizeof *m);
     gf_archive_size(a, &m->features, LIMIT); gf_archive_size(a, &m->classes, LIMIT); gf_archive_size(a, &m->member_count, GF_AUTO_MAX_MEMBERS); if (!m->features || m->classes == 1 || !m->member_count) gf_archive_fail(a, GF_INVALID_FORMAT);
     k = m->classes ? m->classes : 1; if (a->status != GF_OK || !gf_archive_fits(a, k, 8)) return;
-    for (i = 0; i < m->member_count && a->status == GF_OK; ++i) { size_t s = walk_member(a, &m->members[i], m->features, m->classes); if (s > need) need = s; }
+    for (i = 0; i < m->member_count && a->status == GF_OK; ++i) { size_t s = walk_member(a, &m->members[i], m->features, m->classes, &outputs); if (s > need) need = s; }
     if (m->member_count > 1) {
         gf_ensemble *e = &m->ensemble; int stacking = e->method == GF_ENSEMBLE_STACKING; gf_archive_int(a, &stacking, 1); e->method = stacking ? GF_ENSEMBLE_STACKING : GF_ENSEMBLE_VOTING; e->members = m->member_count; e->classes = m->classes;
         if (stacking) { gf_archive_doubles(a, &e->meta_weights, product(a, product(a, k, k), e->members), 0); gf_archive_doubles(a, &e->meta_biases, k, 0); } else gf_archive_doubles(a, &e->weights, e->members, 0);
@@ -74,7 +76,13 @@ void gf_auto_model_walk(gf_archive *a, gf_auto_model *m) {
     if (m->calibrated && a->status == GF_OK) {
         gf_archive_calibration(a, &m->calibration, k);
     }
-    gf_archive_int(a, &m->has_threshold, m->classes == 2); gf_archive_double(a, &m->threshold); gf_archive_int(a, &m->has_interval, m->classes ? 0 : 1); gf_archive_double(a, &m->interval_low); gf_archive_double(a, &m->interval_high);
+    gf_archive_int(a, &m->has_threshold, m->classes == 2); gf_archive_double(a, &m->threshold); gf_archive_int(a, &interval, m->classes ? 0 : 2); gf_archive_double(a, &m->interval_low); gf_archive_double(a, &m->interval_high);
+    m->has_interval = interval > 0; m->interval_learned = interval == 2;
+    if (!m->classes && a->status == GF_OK) { /* the quantiles of a learned interval */
+        gf_auto_member *e = &m->members[0]; int network = e->learner == GF_AUTO_NETWORK; if (interval == 2 && (m->member_count > 1 || (!network && e->learner != GF_AUTO_TREES))) { gf_archive_fail(a, GF_INVALID_FORMAT); return; }
+        if ((outputs == 3) != (interval == 2 && network)) gf_archive_fail(a, GF_INVALID_FORMAT);
+        if (interval == 2 && !network) { gf_archive_trees(a, &e->low, e->width, 0); gf_archive_trees(a, &e->high, e->width, 0); }
+    }
     if (a->reading) m->scratch_doubles = need+m->member_count*k+k;
 }
 gf_status gf_auto_model_size(const gf_auto_model *model, size_t *bytes) {

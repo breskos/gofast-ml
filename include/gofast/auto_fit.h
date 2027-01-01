@@ -6,6 +6,7 @@
 #include "gofast/ensemble.h"
 #include "gofast/gbdt.h"
 #include "gofast/hoeffding.h"
+#include "gofast/interval.h"
 #include "gofast/nn.h"
 #ifdef __cplusplus
 extern "C" {
@@ -53,6 +54,9 @@ int gf_auto_score_maximize(gf_auto_score score);
  * outliers move less. Trees have the first two, linear models the first. */
 typedef enum { GF_AUTO_LOSS_SQUARED, GF_AUTO_LOSS_ABSOLUTE, GF_AUTO_LOSS_HUBER } gf_auto_loss;
 typedef enum { GF_AUTO_TANH, GF_AUTO_RELU, GF_AUTO_SIGMOID } gf_auto_activation;
+/* Of the inputs of a network: mean 0 and variance 1, the range 0 to 1, or the
+ * numbers as they are. Linear models always get the first, trees need none. */
+typedef enum { GF_AUTO_STANDARDIZE, GF_AUTO_MIN_MAX, GF_AUTO_UNSCALED } gf_auto_scaling;
 #define GF_AUTO_MAX_LAYERS 4
 #define GF_AUTO_MAX_CANDIDATES 12
 #define GF_AUTO_MAX_MEMBERS 8
@@ -74,7 +78,21 @@ typedef struct {
     gf_auto_loss loss; double huber_delta; /* (1) */
     int balanced;                     /* balanced class weights */
     double vote;                      /* weight in an ensemble by vote; all 0 is equal */
+    gf_auto_scaling scaling;          /* networks */
+    /* Trees and networks stop early when the error on rows held out stops
+     * falling: the share of the rows (0.15, and none below 40 rows), by class or
+     * the latest in time, and the rounds (20) or epochs (10) without progress. */
+    double validation_ratio; size_t patience;
+    int without_early_stopping;       /* all rows train, all rounds or epochs */
 } gf_auto_settings;
+/* Where the interval of a value comes from. ERRORS: quantiles of the errors on
+ * the test parts, equally wide everywhere. LEARNED: trees get two more models
+ * for the quantiles and networks two more outputs, so the interval is wide where
+ * the data is uncertain. Linear models and ensembles keep to the errors, and so
+ * does a model whose learned interval holds a share of the targets that is more
+ * than 0.1 off, breaks a limit, or costs a network more than one standard
+ * deviation of its score. */
+typedef enum { GF_AUTO_INTERVAL_ERRORS, GF_AUTO_INTERVAL_LEARNED } gf_auto_interval;
 /* AUTO lets a vote and a stack of the best of every learner compete. The
  * others make an ensemble of all candidates given, 2 to GF_AUTO_MAX_MEMBERS. */
 typedef enum { GF_AUTO_ENSEMBLE_AUTO, GF_AUTO_ENSEMBLE_VOTING, GF_AUTO_ENSEMBLE_STACKING } gf_auto_ensemble;
@@ -105,6 +123,7 @@ typedef struct {
     size_t trials;                    /* settings tried around the winner (12, at most 32) */
     int without_tuning, without_intervals;
     double interval_low, interval_high; /* quantiles of the interval (0.1, 0.9) */
+    gf_auto_interval interval;
     int probe;                        /* only the linear model and the small trees */
     int compare_only;                 /* stop after the choice, without a model */
     /* When set, no candidates compete: an adaptive random forest learns the rows
@@ -119,7 +138,7 @@ typedef struct {
     double (*clock)(void *user);
     int (*should_stop)(void *user);   /* optional budget; keeps what is complete */
     /* Optional: folds are trained at the same time, and the trees of the final
-     * model by several threads; the choice is the same as without. should_stop
+     * model and its networks by several threads; the choice is the same as without. should_stop
      * is then called from all of them. With a clock the folds follow one
      * another, as times would depend on each other. Every worker up to the
      * number of folds needs memory of its own. */
@@ -155,6 +174,7 @@ typedef struct {
     /* Share of targets inside the interval, measured with the errors of the
      * other folds. It is adopted if the share is within 0.1 of the wanted one. */
     int has_interval; double interval_coverage, interval_width;
+    int interval_learned;             /* by the model, see gf_auto_interval */
 } gf_auto_fit_report;
 typedef struct {
     gf_auto_learner learner; int native; size_t inputs, width;
@@ -164,6 +184,7 @@ typedef struct {
     gf_gbdt trees; gf_dense_network network;
     gf_hoeffding_forest *forest;      /* changed by gf_auto_learn only */
     double target_mean, target_scale;
+    gf_gbdt low, high;                /* of trees with a learned interval */
 } gf_auto_member;
 /* The model points into the memory given to gf_auto_fit. Do not modify it. */
 typedef struct {
@@ -173,6 +194,7 @@ typedef struct {
     int calibrated; gf_calibration calibration;
     int has_threshold; double threshold;
     int has_interval; double interval_low, interval_high; /* added to a value */
+    int interval_learned;             /* by the member, instead of the two */
     size_t scratch_doubles, bytes;    /* prediction scratch, memory used */
 } gf_auto_model;
 /* An upper bound of the memory gf_auto_fit needs for the data. */
@@ -187,6 +209,9 @@ gf_status gf_auto_fit(const gf_auto_data *data, const gf_auto_config *config, vo
  * class; for regression scores receives the value and label may be NULL. */
 gf_status gf_auto_predict(const gf_auto_model *model, const double *input, size_t input_count,
                           double *scores, size_t score_count, size_t *label, double *scratch, size_t scratch_count);
+/* The value with its interval; without one low and high are the value. */
+gf_status gf_auto_predict_interval(const gf_auto_model *model, const double *input, size_t input_count,
+                                   gf_prediction_interval *result, double *scratch, size_t scratch_count);
 /* One more record for a model with a forest: predicts as gf_auto_predict does,
  * then learns the target, a class index or value. weight is positive. replaced
  * may be NULL and receives the number of trees replaced after a drift.

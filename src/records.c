@@ -443,14 +443,17 @@ gf_status gf_records_features(const gf_records_model *m, const gf_records_histor
     return n < WIDE ? GF_BUFFER_TOO_SMALL : features_of(m, h, cells, count, x, scratch, text, nt);
 }
 static gf_records_prediction described(const gf_records_model *m, const double *scores, size_t label) {
-    gf_records_prediction p; memset(&p, 0, sizeof p); p.value = p.low = p.high = m->label_count ? scores[label] : scores[0]; p.class_index = label;
-    if (m->label_count) p.label = m->labels[label]; else if (m->model.has_interval) { p.has_interval = 1; p.low += m->model.interval_low; p.high += m->model.interval_high; }
-    return p;
+    gf_records_prediction p; memset(&p, 0, sizeof p); p.value = p.low = p.high = scores[label]; p.class_index = label; if (m->label_count) p.label = m->labels[label]; return p;
 }
 gf_status gf_records_predict(const gf_records_model *m, const gf_records_history *h, const gf_text_span *cells, size_t count, double *scores, size_t ns, gf_records_prediction *out, double *scratch, size_t n, char *text, size_t nt) {
     size_t label = 0; gf_status status; if (!m || !cells || !scores || !out || !scratch || !text) return GF_INVALID_ARGUMENT;
     if (n < m->scratch_doubles) return GF_BUFFER_TOO_SMALL;
     TRY(features_of(m, h, cells, count, scratch, scratch+m->model.features, text, nt));
+    if (!m->label_count) {
+        gf_prediction_interval v; gf_records_prediction p; if (ns != 1) return GF_DIMENSION_MISMATCH;
+        TRY(gf_auto_predict_interval(&m->model, scratch, m->model.features, &v, scratch+m->model.features+WIDE, n-m->model.features-WIDE));
+        memset(&p, 0, sizeof p); p.value = *scores = v.value; p.low = v.low; p.high = v.high; p.has_interval = m->model.has_interval; *out = p; return GF_OK;
+    }
     TRY(gf_auto_predict(&m->model, scratch, m->model.features, scores, ns, &label, scratch+m->model.features+WIDE, n-m->model.features-WIDE));
     *out = described(m, scores, label); return GF_OK;
 }

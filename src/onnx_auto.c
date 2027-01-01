@@ -49,7 +49,8 @@ gf_status gf_onnx_auto_write(const gf_auto_model *model, const gf_onnx_names *na
     if (m->learner == GF_AUTO_TREES) {
         TRY(gf_onnx_check_trees(&m->trees)); gf_onnx_begin(w, output, capacity, "model", gf_onnx_tree_operators(&m->trees), model->features); if (k) x = gf_onnx_tree_probabilities(w, &m->trees, &in); else x = gf_onnx_trees(w, &m->trees, &in, "tree_scores");
     } else {
-        gf_dense_layer one; gf_dense_network net = m->network; if (m->learner == GF_AUTO_LINEAR) { memset(&one, 0, sizeof one); one.inputs = m->width; one.outputs = k ? k : 1; one.activation = k ? GF_SOFTMAX : GF_LINEAR; one.weights = (double *)(uintptr_t)m->weights; one.biases = (double *)(uintptr_t)m->biases; net.layers = &one; net.count = 1; } /* only read */
+        gf_dense_layer one, some[GF_AUTO_MAX_LAYERS+1]; gf_dense_network net = m->network; if (m->learner == GF_AUTO_LINEAR) { memset(&one, 0, sizeof one); one.inputs = m->width; one.outputs = k ? k : 1; one.activation = k ? GF_SOFTMAX : GF_LINEAR; one.weights = (double *)(uintptr_t)m->weights; one.biases = (double *)(uintptr_t)m->biases; net.layers = &one; net.count = 1; } /* only read */
+        if (model->interval_learned && net.count <= GF_AUTO_MAX_LAYERS+1) { memcpy(some, net.layers, net.count*sizeof *some); some[net.count-1].outputs = 1; net.layers = some; } /* the value, without the quantiles */
         TRY(gf_dense_requirements(&net, &a, &b)); if (!k && net.layers[net.count-1].activation != GF_LINEAR) return GF_INVALID_FORMAT;
         gf_onnx_begin(w, output, capacity, "model", GF_ONNX_STANDARD, model->features); x = gf_onnx_layers(w, &net, &in, k ? 0 : m->target_mean, k ? 1 : m->target_scale);
     }

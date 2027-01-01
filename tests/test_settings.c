@@ -30,7 +30,7 @@ static void candidates(void) {
 static void losses(void) { /* a tenth of the targets is far off, in one direction */
     gf_auto_settings s; gf_random g; size_t i, k; double e[5]; gf_random_init(&g, 6); for (i = 0; i < T; ++i) y[i] = clean[i]+.1*gf_random_normal(&g)+(i%10 == 0 ? 60 : 0);
     reset(0); memset(&s, 0, sizeof s); c.candidates = &s; c.candidate_count = 1; for (k = 0; k < 5; ++k) { s.learner = k < 3 ? GF_AUTO_NETWORK : GF_AUTO_TREES; s.loss = (gf_auto_loss)(k%3); s.huber_delta = .1; CHECK_OK(fit()); e[k] = error(clean, N, T); } printf("  outliers: network %.2f %.2f %.2f, trees %.2f %.2f\n", e[0], e[1], e[2], e[3], e[4]); CHECK(e[1] < .5*e[0] && e[2] < .5*e[0] && e[4] < .5*e[3]);
-    s.loss = GF_AUTO_LOSS_HUBER; CHECK_BAD(fit()); s.learner = GF_AUTO_LINEAR; CHECK_BAD(fit()); s.learner = GF_AUTO_NETWORK; s.dropout = .1; CHECK_BAD(fit()); s.dropout = 0; s.hidden[1] = 4; CHECK_BAD(fit()); s.hidden[0] = 4; CHECK_OK(fit()); s.learner = GF_AUTO_COMBINED; CHECK_BAD(fit()); s.learner = GF_AUTO_LINEAR; s.loss = 0; s.balanced = 1; CHECK_BAD(fit()); s.balanced = 0; s.subsample = 2; CHECK_BAD(fit()); s.subsample = 0; s.vote = NAN; CHECK_BAD(fit()); s.vote = 0; c.ensemble = GF_AUTO_ENSEMBLE_VOTING; CHECK_BAD(fit()); c.ensemble = 0; c.candidates = NULL; CHECK_BAD(fit()); for (i = 0; i < T; ++i) y[i] = clean[i]+.1*gf_random_normal(&g);
+    s.loss = GF_AUTO_LOSS_HUBER; CHECK_BAD(fit()); s.learner = GF_AUTO_LINEAR; CHECK_BAD(fit()); s.learner = GF_AUTO_NETWORK; s.dropout = .1; CHECK_OK(fit()); CHECK(error(clean, N, T) < .5*e[0]); s.dropout = 0; s.hidden[1] = 4; CHECK_BAD(fit()); s.hidden[0] = 4; CHECK_OK(fit()); s.learner = GF_AUTO_COMBINED; CHECK_BAD(fit()); s.learner = GF_AUTO_LINEAR; s.loss = 0; s.balanced = 1; CHECK_BAD(fit()); s.balanced = 0; s.subsample = 2; CHECK_BAD(fit()); s.subsample = 0; s.vote = NAN; CHECK_BAD(fit()); s.vote = 0; c.ensemble = GF_AUTO_ENSEMBLE_VOTING; CHECK_BAD(fit()); c.ensemble = 0; c.candidates = NULL; CHECK_BAD(fit()); for (i = 0; i < T; ++i) y[i] = clean[i]+.1*gf_random_normal(&g);
 }
 static void constraints(void) {
     static const signed char up[D] = {1, 0, -1}; gf_auto_settings s[2]; size_t i, j, pass; reset(0); d.monotone = up; memset(s, 0, sizeof s);
@@ -44,6 +44,40 @@ static void constraints(void) {
       for (i = 0; i < T; ++i) y[i] = (isnan(codes[i*D]) ? 3 : codes[i*D] == 1 || codes[i*D] == 4 ? 5 : 0)+(isnan(codes[i*D+1]) ? 4 : codes[i*D+1]);
       for (pass = 0; pass < 4; ++pass) { const gf_auto_member *e = m.members; double sum = 0; s[0].learner = GF_AUTO_TREES; s[0].gaps_in_trees = pass & 1; s[0].categories_in_trees = pass >> 1; CHECK_OK(fit()); CHECK(e->native == (pass == 3)); if (pass < 3) CHECK(isnan(e->fill[1]) == (pass == 1) && isnan(e->fill[0]) == (pass == 2) && (e->codes[0] > 0) == (pass < 2) && e->indicator[1] == !(pass & 1)); for (i = N; i < T; ++i) sum += fabs(value(codes+i*D)-y[i])/(T-N); CHECK(sum < .6); reload();
         { static const size_t groups[D] = {0,1,2}; gf_auto_explanation ex; double phi[D], *scratch; size_t need; CHECK_OK(gf_auto_explain_scratch(&m, D, &need)); scratch = malloc(need*sizeof *scratch); CHECK(scratch); CHECK_OK(gf_auto_explain(&m, codes, D, 0, groups, D, &ex, phi, scratch, need)); CHECK_NEAR(ex.base+phi[0]+phi[1]+phi[2], ex.value, 1e-9); free(scratch); } } }
+}
+static unsigned char *model_file(size_t *bytes) { unsigned char *file; size_t n; CHECK_OK(gf_auto_model_size(&m, bytes)); file = malloc(*bytes); CHECK(file); CHECK_OK(gf_auto_model_write(&m, file, *bytes, &n)); return file; }
+/* How inputs are scaled and when training stops. */
+static void training(void) {
+    gf_auto_settings s; size_t i, j, k, all; double when[T]; reset(0); memset(&s, 0, sizeof s); s.learner = GF_AUTO_NETWORK; s.epochs = 30; c.candidates = &s; c.candidate_count = 1; c.on_epoch = on_epoch; c.user = &epochs_seen;
+    for (k = 0; k < 3; ++k) { const gf_auto_member *e = m.members; s.scaling = (gf_auto_scaling)k; epochs_seen = 0; CHECK_OK(fit()); printf("  scaling %d: %.3f\n", (int)k, error(clean, N, T)); CHECK(error(clean, N, T) < (k == 1 ? .8 : .3)); reload();
+        for (j = 0; j < D; ++j) { if (k == 2) CHECK(e->mean[j] == 0 && e->factor[j] == 1); if (k != 1) continue; for (i = 0; i < N; ++i) CHECK(fabs((x[i*D+j]-e->mean[j])*e->factor[j]-.5) < 1); CHECK(e->mean[j] < -2 && e->factor[j] < .25 && e->factor[j] > .1); } }
+    s.scaling = (gf_auto_scaling)3; CHECK_BAD(fit()); s.scaling = 0; s.validation_ratio = 1; CHECK_BAD(fit()); s.validation_ratio = -1; CHECK_BAD(fit()); c.on_epoch = NULL;
+    /* the share held out shows in the weight of the rows that reach the first node */
+    s.learner = GF_AUTO_TREES; s.rounds = 400; s.learning_rate = .5;
+    for (k = 0; k < 5; ++k) { static const double shares[] = {0, .3, .001, 0, .999}; size_t want[] = {425, 350, 499, 500, 1}; double rows; s.validation_ratio = shares[k]; s.without_early_stopping = k == 3; c.compare_only = 0; if (k == 4) { CHECK_OK(fit()); continue; } CHECK_OK(fit()); rows = m.members[0].trees.trees[0].nodes[0].cover; CHECK(fabs(rows-(double)want[k]) < 1.5); if (k == 3) CHECK(m.members[0].trees.tree_count == 400); else if (k != 2) CHECK(m.members[0].trees.tree_count < 400); }
+    s.without_early_stopping = 0; s.validation_ratio = .2; s.patience = 1; CHECK_OK(fit()); all = m.members[0].trees.tree_count; s.patience = 60; CHECK_OK(fit()); CHECK(m.members[0].trees.tree_count >= all);
+    for (i = 0; i < T; ++i) when[i] = (double)i;
+    d.times = when; for (k = 0; k < 3; ++k) { s.validation_ratio = k ? k == 1 ? .25 : .9999 : 1e-9; CHECK_OK(fit()); CHECK(k == 2 || m.members[0].trees.trees[0].nodes[0].cover == (k ? 375 : 499)); }
+}
+/* Intervals that the model learns: the noise is four times as large where the
+ * second column is positive. */
+static void learned_intervals(void) {
+    gf_auto_settings s; gf_random g; size_t i, k, need; static const unsigned char flags[D] = {0,0,1}; static double wide_x[T*D]; gf_random_init(&g, 12); memcpy(wide_x, x, sizeof x); for (i = 0; i < T; ++i) { x[i*D+2] = (double)(i%4); y[i] = 2*x[i*D]+(i%4 == 2)+(x[i*D+1] > 0 ? 1.2 : .3)*gf_random_normal(&g); }
+    for (k = 0; k < 6; ++k) {
+        double widths[2] = {0, 0}, scratch[2000], first[2]; size_t inside = 0, counts[2] = {0, 0}; gf_prediction_interval v; reset(0); d.categorical = flags; c.without_intervals = 0; c.interval = GF_AUTO_INTERVAL_LEARNED; memset(&s, 0, sizeof s); s.learner = k < 3 ? GF_AUTO_NETWORK : GF_AUTO_TREES; s.loss = (gf_auto_loss)(k%3); s.rounds = 80; s.depth = 3; s.categories_in_trees = k == 4; s.dropout = k == 1 ? .1 : 0; if (k == 5) s.loss = 0; c.candidates = &s; c.candidate_count = 1;
+        if (k == 5) { static const signed char up[D] = {1,0,0}; d.monotone = up; }
+        CHECK_OK(fit()); CHECK(r.interval_learned && m.interval_learned && m.has_interval && r.has_interval && r.interval_width > 0 && fabs(r.interval_coverage-.8) <= .1);
+        for (i = N; i < T; ++i) { size_t noisy = x[i*D+1] > 0; CHECK_OK(gf_auto_predict_interval(&m, x+i*D, D, &v, scratch, 2000)); CHECK(v.low <= v.high && v.value == value(x+i*D)); inside += y[i] >= v.low && y[i] <= v.high; widths[noisy] += v.high-v.low; ++counts[noisy]; }
+        widths[0] /= (double)counts[0]; widths[1] /= (double)counts[1]; printf("  %s: held %.2f of new targets, width %.2f and %.2f\n", s.learner == GF_AUTO_TREES ? "trees" : "network", (double)inside/(T-N), widths[0], widths[1]); CHECK(widths[1] > 1.7*widths[0] && inside > 320 && inside < 450);
+        CHECK_OK(gf_auto_predict_interval(&m, x, D, &v, scratch, 2000)); first[0] = v.low; first[1] = v.high; reload();
+        { unsigned char *file; void *copy; gf_auto_model back; size_t bytes, n; CHECK_OK(gf_auto_model_size(&m, &bytes)); file = malloc(bytes); CHECK(file); CHECK_OK(gf_auto_model_write(&m, file, bytes, &n)); CHECK_OK(gf_auto_model_open(file, bytes, &need)); copy = malloc(need); CHECK(copy); CHECK_OK(gf_auto_model_read(file, bytes, copy, need, &back)); CHECK_OK(gf_auto_predict_interval(&back, x, D, &v, scratch, 2000)); CHECK(back.interval_learned && v.low == first[0] && v.high == first[1]);
+          back.interval_learned = 0; if (k < 3) CHECK_STATUS(gf_auto_model_write(&back, file, bytes, &n), GF_INVALID_FORMAT); free(file); free(copy); }
+        { gf_parallel p; size_t bytes, na, nb; void *room; unsigned char *a = model_file(&na), *b; CHECK_OK(gf_threads_memory(3, &bytes)); room = malloc(bytes); CHECK(room); CHECK_OK(gf_threads_start(3, room, bytes, &p)); c.parallel = &p; CHECK_OK(fit()); b = model_file(&nb); CHECK(na == nb && !memcmp(a, b, na)); gf_threads_stop(&p); free(room); free(a); free(b); }
+        CHECK_STATUS(gf_auto_predict_interval(&m, x, D, &v, scratch, 1), GF_BUFFER_TOO_SMALL); CHECK_STATUS(gf_auto_predict_interval(&m, x, 1, &v, scratch, 2000), GF_DIMENSION_MISMATCH); CHECK_BAD(gf_auto_predict_interval(&m, NULL, D, &v, scratch, 2000)); { double bad[D] = {INFINITY}; CHECK_BAD(gf_auto_predict_interval(&m, bad, D, &v, scratch, 2000)); } }
+    /* those without one, and those over a limit, take the errors */
+    reset(0); c.without_intervals = 0; c.interval = GF_AUTO_INTERVAL_LEARNED; c.without_trees = c.without_networks = 1; CHECK_OK(fit()); CHECK(!r.interval_learned && m.has_interval && m.interval_high > m.interval_low); { gf_prediction_interval v; double w[100]; CHECK_OK(gf_auto_predict_interval(&m, x, D, &v, w, 100)); CHECK_NEAR(v.high-v.low, m.interval_high-m.interval_low, 1e-12); }
+    c.without_trees = c.without_networks = 0; s.learner = GF_AUTO_TREES; s.loss = 0; c.candidates = &s; c.candidate_count = 1; CHECK_OK(fit()); CHECK(r.interval_learned); c.max_model_bytes = r.results[0].measured.model_bytes-1; CHECK_OK(fit()); CHECK(!r.interval_learned && r.has_interval); c.interval = (gf_auto_interval)2; CHECK_BAD(fit()); memcpy(x, wide_x, sizeof x); d.classes = 2;
+    CHECK_BAD(gf_auto_predict_interval(NULL, x, D, NULL, NULL, 0));
 }
 /* ---- scores ---- */
 static double clock_now; static double ticking(void *user) { (void)user; return clock_now += .5; }
@@ -63,7 +97,6 @@ static void scores(void) {
     c.max_training_seconds = 0; c.clock = NULL; memset(s, 0, sizeof s); s[0].learner = s[1].learner = GF_AUTO_LINEAR; s[1].balanced = 1; c.candidates = s; c.candidate_count = 2; CHECK_OK(fit()); CHECK(!r.results[0].weighted && r.results[1].weighted);
 }
 /* ---- threads ---- */
-static unsigned char *model_file(size_t *bytes) { unsigned char *file; size_t n; CHECK_OK(gf_auto_model_size(&m, bytes)); file = malloc(*bytes); CHECK(file); CHECK_OK(gf_auto_model_write(&m, file, *bytes, &n)); return file; }
 static int never(void *user) { (void)user; return 0; }
 static int at_once(void *user) { (void)user; return 1; }
 static void threads(void) { /* the same file with any number of them */
@@ -98,4 +131,4 @@ static void series(void) {
     { gf_records_rule wrong = rule; wrong.column = "shop"; rc.rules = &wrong; CHECK_BAD(fit_records()); wrong.column = "heat"; wrong.monotone = 3; CHECK_BAD(fit_records()); rc.rule_count = 0; }
     { gf_records_class_weight w[2] = {{"no",30},{"yes",1}}; size_t label[2]; rc.target = "open"; rc.task = GF_RECORDS_CLASSIFICATION; rc.search.without_trees = 1; rc.without_encoding_search = 1; for (k = 0; k < 2; ++k) { gf_records_prediction p; double out[2]; char t[400]; rc.class_weights = w; rc.class_weight_count = k ? 2 : 0; CHECK_OK(fit_records()); for (label[k] = 0, i = 0; i < ROWS; ++i) { CHECK_OK(gf_records_predict(&rm, NULL, cells+i*F, F, out, 2, &p, scratch, 40000, t, sizeof t)); label[k] += p.label.length == 2; } } printf("  no: %lu, weighted %lu\n", (unsigned long)label[0], (unsigned long)label[1]); CHECK(label[1] > label[0]+ROWS/2); w[0].label = "maybe"; CHECK_BAD(fit_records()); }
 }
-int main(void) { puts("candidates:"); candidates(); losses(); constraints(); { gf_random g; size_t i; gf_random_init(&g, 4); for (i = 0; i < T*D; ++i) x[i] = gf_random_normal(&g); } scores(); threads(); series(); free(memory); puts("settings tests passed"); return 0; }
+int main(void) { puts("candidates:"); candidates(); training(); losses(); constraints(); learned_intervals(); { gf_random g; size_t i; gf_random_init(&g, 4); for (i = 0; i < T*D; ++i) x[i] = gf_random_normal(&g); } scores(); threads(); series(); free(memory); puts("settings tests passed"); return 0; }

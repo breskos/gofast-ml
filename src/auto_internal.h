@@ -54,8 +54,10 @@ void *gf_archive_take(gf_archive *a, size_t count, size_t element);
 /* Fails if the rest of a file cannot hold count elements. */
 int gf_archive_fits(gf_archive *a, size_t count, size_t least_bytes);
 void gf_archive_fail(gf_archive *a, gf_status status);
-/* The layers and weights of a network; largest receives its scratch. */
-void gf_archive_network(gf_archive *a, gf_dense_network *network, size_t width, size_t outputs, size_t *largest);
+/* The layers and weights of a network, whose number of outputs is returned;
+ * largest receives its scratch. outputs 0 stands for one value, or three with
+ * an interval. */
+size_t gf_archive_network(gf_archive *a, gf_dense_network *network, size_t width, size_t outputs, size_t *largest);
 void gf_archive_trees(gf_archive *a, gf_gbdt *model, size_t width, size_t classes);
 void gf_archive_calibration(gf_archive *a, gf_calibration *calibration, size_t classes);
 void gf_archive_tree(gf_archive *a, gf_hoeffding_tree **tree, size_t features, size_t classes);
