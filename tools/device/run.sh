@@ -10,9 +10,10 @@ for source in src/*.c; do case "$hosted" in *" $source "*) ;; *) sources="$sourc
 # shellcheck disable=SC2086
 ${CC:-cc} $warnings -O2 -ffp-contract=off -Iinclude tools/device/main.c $sources -lm -o "$out/host"
 "$out/host" >"$out/host.txt"; [ "${1:-}" != host ] || { cat "$out/host.txt"; exit 0; }
+# Enumerations are unsigned on Arm, where checks for negative values are always false.
 # shellcheck disable=SC2086
 arm-none-eabi-gcc $warnings -Os -mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -ffp-contract=off -ffunction-sections -fdata-sections -Wl,--gc-sections \
-    -nostartfiles --specs=rdimon.specs -T tools/device/mps2-an386.ld -Iinclude tools/device/startup.c tools/device/main.c $sources -lm -lc -lrdimon -lgcc -o "$out/device.elf"
+    -Wno-type-limits -nostartfiles --specs=rdimon.specs -T tools/device/mps2-an386.ld -Iinclude tools/device/startup.c tools/device/main.c $sources -lm -lc -lrdimon -lgcc -o "$out/device.elf"
 arm-none-eabi-size "$out/device.elf"
 timeout 600 qemu-system-arm -M mps2-an386 -nographic -semihosting-config enable=on,target=native -kernel "$out/device.elf" </dev/null >"$out/device.txt" || { cat "$out/device.txt"; echo "the program failed on the device" >&2; exit 1; }
 paste -d ' ' "$out/host.txt" "$out/device.txt" | awk '

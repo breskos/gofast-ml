@@ -55,7 +55,7 @@ gf_status gf_onnx_gbdt_probabilities_write(const gf_gbdt *model, void *output,
                                              size_t capacity, size_t *bytes_written);
 /* Export an automatically chosen model on numbers, with fills left out and the
  * scaling folded in, so that the graph takes the raw columns. Ensembles,
- * categories, missing-value indicators, calibration and thresholds have no
+ * categories, missing-value indicators, calibration, thresholds and online forests have no
  * place in the graph; such models return GF_INVALID_FORMAT. memory holds the
  * folded copy: model->bytes + 4096 bytes, aligned as for gf_auto_fit. */
 gf_status gf_onnx_auto_write(const gf_auto_model *model, void *memory, size_t bytes, void *output, size_t capacity, size_t *written);

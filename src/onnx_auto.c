@@ -5,6 +5,7 @@
 gf_status gf_onnx_auto_write(const gf_auto_model *model, void *memory, size_t bytes, void *output, size_t capacity, size_t *written) {
     const gf_auto_member *m; arena block, *a = &block; size_t i, j, k; if (!model || !memory || !output || !written || !model->member_count) return GF_INVALID_ARGUMENT;
     m = model->members; k = model->classes ? model->classes : 1; if (model->member_count > 1 || model->calibrated || model->has_threshold || m->width != model->features) return GF_INVALID_FORMAT;
+    if (m->learner > GF_AUTO_NETWORK) return GF_INVALID_FORMAT; /* no such operator for online forests */
     if (!m->native) for (i = 0; i < m->inputs; ++i) if (m->codes[i] || m->indicator[i]) return GF_INVALID_FORMAT;
     a->base = (unsigned char *)memory; a->low = 0; a->high = bytes/sizeof(unit)*sizeof(unit);
     if (m->learner == GF_AUTO_TREES) {
