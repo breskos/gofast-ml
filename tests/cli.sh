@@ -23,7 +23,8 @@ echo '[{"ordered": "14.03.2026 23:10", "packing": "35 min", "price": "\u20ac 12,
 refuses "ONNX has no place for the column" export orders.gf
 
 "$gofast" try spirals -rows 600 -save spirals.csv -out all.gf -learners linear -quick -trials 0 >out 2>&1
-"$gofast" train spirals.csv -target arm -learner network -calibration none -out net.gf >out 2>&1; has out "held out"
+"$gofast" train spirals.csv -target arm -learner network -calibration none -out net.gf -report net.html >out 2>&1; has out "held out"; has net.html "Loss per epoch"; has net.html "layer  inputs"; has net.html "Findings"
+"$gofast" evaluate net.gf spirals.csv -details >out; has out "summary for class a"; has out "ROC-AUC"
 "$gofast" export net.gf >out; has out "classes: a, b"
 "$gofast" import model.onnx -background spirals.csv -out back.gf >out; has out "network with 2 inputs"; has out "columns: x, y"; has out "target: arm"; has out "classes: a, b"
 "$gofast" import model.onnx -names u,v -labels c,d -target side -out other.gf >out; has out "columns: u, v"; has out "target: side"; has out "classes: c, d"; refuses "-names has 1" import model.onnx -names u
@@ -43,7 +44,7 @@ refuses "does not compete" auto drift.csv -target label -learners trees,forest
 refuses "cannot be exported" export forest.gf
 
 # settings of the caller
-"$gofast" train paint.csv -target price -learner network -hidden 12x6 -epochs 30 -batch 16 -rate 0.02 -activation relu -layer-norm true -loss huber=1 -out own.gf >out 2>&1; has out "settings of the caller"; "$gofast" doctor own.gf paint.csv >out; has out "12 6 1"
+"$gofast" train paint.csv -target price -learner network -hidden 12x6 -epochs 30 -batch 16 -rate 0.02 -activation relu -layer-norm true -loss huber=1 -out own.gf >out 2>&1; has out "settings of the caller"; "$gofast" doctor own.gf paint.csv >out; has out "1      6       12"
 "$gofast" train paint.csv -target price -learner trees -trees 40 -depth 3 -gaps trees -categories trees -monotone size=+1 -out own.gf >out 2>&1; has out "settings of the caller"; "$gofast" export own.gf >out; has out "categories are given as numbers"
 "$gofast" auto paint.csv -target price -candidates "linear; trees depth=3 trees=100; network hidden=16" -ensemble voting -quick -trials 0 -out own.gf >out 2>&1; has out "trees depth=3 trees=100"; has out "chose voting"
 "$gofast" auto spirals.csv -target arm -metric macro-auc -max-train 1m -class-weights a=2,b=1 -calibration platt -learners linear,trees -quick -trials 0 -out own.gf >out 2>&1; has out "macro AUC"; has out "calibration: log loss"

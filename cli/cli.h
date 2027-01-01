@@ -6,6 +6,7 @@
 #include "gofast/evaluation.h"
 #include "gofast/parse.h"
 #include "gofast/records.h"
+#include "gofast/text.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,6 +53,8 @@ void page_end(buffer *b);
 void chart_bars(buffer *b, const char *title, const char *const *names, const double *values, const double *errors, size_t count, size_t marked);
 typedef struct { const char *name; const double *values; } line;
 void chart_lines(buffer *b, const char *title, const char *x_name, const double *x, const line *lines, size_t line_count, size_t count, const double *marks, size_t mark_count);
+void chart_losses(buffer *b, const char *title, const double *training, const double *validation, size_t count);
+void page_text(buffer *b, const char *title, const char *text, size_t length);
 void chart_points(buffer *b, const char *title, const double *x, const double *y, size_t count);
 /* settings.c: 2 after a message */
 int set_setting(gf_auto_settings *settings, const char *key, const char *value);
@@ -63,6 +66,7 @@ int parse_series(const list *items, const char *name, gf_series_kind kind, gf_re
 /* quality.c */
 typedef struct { size_t rows, classes; uint64_t *cells; gf_class_summary summary; gf_score_metrics scores; double macro_auc; gf_regression_metrics values; double inside; int has_interval; } quality;
 int measure(const gf_records_model *model, const prediction_set *set, quality *q);
+void print_classes(const gf_records_model *model, const quality *q, const prediction_set *set); /* every metric of every class */
 void print_quality(FILE *out, const gf_records_model *model, const quality *q, const char *indent);
 void page_quality(buffer *b, const gf_records_model *model, const quality *q, const prediction_set *set);
 void free_quality(quality *q);

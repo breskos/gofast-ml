@@ -14,7 +14,7 @@ COVERAGE_MIN ?= 99
 
 # Sources that need strtod/snprintf-style hosted library functions or threads.
 HOSTED_SOURCES = src/parse.c src/persist.c src/persist_online.c src/pipeline.c src/schema.c \
-	src/model.c src/records.c src/records_file.c src/encoder_file.c src/model_file.c src/threads.c
+	src/model.c src/records.c src/records_file.c src/encoder_file.c src/model_file.c src/threads.c src/text.c
 # Only threads.c needs them.
 THREADS = -pthread
 ifeq ($(HOSTED),0)

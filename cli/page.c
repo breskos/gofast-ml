@@ -25,24 +25,39 @@ void chart_bars(buffer *b, const char *title, const char *const *names, const do
 #undef X
     put(b, "</svg>\n");
 }
-static void frame(buffer *b, double x0, double x1, double y0, double y1, const char *x_name) {
-    int i; for (i = 0; i <= 4; ++i) { double y = 280-65*i; put(b, "<line class=\"axis\" x1=\"60\" x2=\"840\" y1=\"%.0f\" y2=\"%.0f\"/><text x=\"52\" y=\"%.0f\" text-anchor=\"end\">%.3g</text><text x=\"%.0f\" y=\"298\" text-anchor=\"middle\">%.4g</text>", y, y, y+4, y0+(y1-y0)*i/4, 60+195.*i, x0+(x1-x0)*i/4); }
+static void frame(buffer *b, double x0, double x1, double y0, double y1, const char *x_name, int powers) {
+    int i; for (i = 0; i <= 4; ++i) { double y = 280-65*i; put(b, "<line class=\"axis\" x1=\"60\" x2=\"840\" y1=\"%.0f\" y2=\"%.0f\"/><text x=\"52\" y=\"%.0f\" text-anchor=\"end\">%.3g</text><text x=\"%.0f\" y=\"298\" text-anchor=\"middle\">%.4g</text>", y, y, y+4, powers ? pow(10, y0+(y1-y0)*i/4) : y0+(y1-y0)*i/4, 60+195.*i, x0+(x1-x0)*i/4); }
     put(b, "<text x=\"450\" y=\"316\" text-anchor=\"middle\">"); put_html(b, x_name, strlen(x_name)); put(b, "</text>\n");
 }
 static void bounds(const double *v, size_t n, double *lo, double *hi) { size_t i; for (i = 0; i < n; ++i) if (isfinite(v[i])) { if (v[i] < *lo) *lo = v[i]; if (v[i] > *hi) *hi = v[i]; } }
 static void widen(double *lo, double *hi) { if (!(*lo <= *hi)) { *lo = 0; *hi = 1; } if (*lo == *hi) { *lo -= .5; *hi += .5; } }
-void chart_lines(buffer *b, const char *title, const char *x_name, const double *x, const line *lines, size_t count, size_t n, const double *marks, size_t nm) {
+static void draw_lines(buffer *b, const char *title, const char *x_name, const double *x, const line *lines, size_t count, size_t n, const double *marks, size_t nm, int powers) {
     static const char *const color[] = {"a","b","c","ink"}; double x0 = INFINITY, x1 = -INFINITY, y0 = INFINITY, y1 = -INFINITY; size_t i, k; bounds(x, n, &x0, &x1); for (k = 0; k < count; ++k) bounds(lines[k].values, n, &y0, &y1); widen(&x0, &x1); widen(&y0, &y1);
-    heading(b, title); put(b, "<svg viewBox=\"0 0 860 340\" role=\"img\" aria-label=\""); put_html(b, title, strlen(title)); put(b, "\">\n"); frame(b, x0, x1, y0, y1, x_name);
+    heading(b, title); put(b, "<svg viewBox=\"0 0 860 340\" role=\"img\" aria-label=\""); put_html(b, title, strlen(title)); put(b, "\">\n"); frame(b, x0, x1, y0, y1, x_name, powers);
 #define PX(v) (60+780*((v)-x0)/(x1-x0))
 #define PY(v) (280-260*((v)-y0)/(y1-y0))
     for (i = 0; i < nm; ++i) if (marks[i] >= x0 && marks[i] <= x1) put(b, "<line x1=\"%.1f\" x2=\"%.1f\" y1=\"20\" y2=\"280\" stroke=\"var(--dim)\" stroke-dasharray=\"4 4\"/>\n", PX(marks[i]), PX(marks[i]));
     for (k = 0; k < count; ++k) { int pen = 0; put(b, "<path fill=\"none\" stroke=\"var(--%s)\" stroke-width=\"2\" d=\"", color[k%4]); for (i = 0; i < n; ++i) { if (!isfinite(lines[k].values[i])) { pen = 0; continue; } put(b, "%c%.1f %.1f", pen ? 'L' : 'M', PX(x[i]), PY(lines[k].values[i])); pen = 1; } put(b, "\"/><rect x=\"%zu\" y=\"326\" width=\"12\" height=\"4\" fill=\"var(--%s)\"/><text x=\"%zu\" y=\"332\">", 60+150*k, color[k%4], 78+150*k); put_html(b, lines[k].name, strlen(lines[k].name)); put(b, "</text>\n"); }
+#undef PX
+#undef PY
     put(b, "</svg>\n");
 }
+void chart_lines(buffer *b, const char *title, const char *x_name, const double *x, const line *lines, size_t count, size_t n, const double *marks, size_t nm) { draw_lines(b, title, x_name, x, lines, count, n, marks, nm, 0); }
+/* Losses above 0 on a logarithmic scale, as the first epochs would squeeze the
+ * rest into a flat line. */
+void chart_losses(buffer *b, const char *title, const double *training, const double *validation, size_t n) {
+    double *x = need(n, sizeof *x), *v[2], best = 0; line lines[2]; size_t i, k, count = 1; int powers = 1; const double *watched;
+    for (i = 0; i < n; ++i) { powers = powers && training[i] > 0 && !(validation[i] <= 0); if (isfinite(validation[i])) count = 2; x[i] = (double)i+1; }
+    watched = count == 2 ? validation : training; for (i = 1; i < n; ++i) if (watched[i] < watched[(size_t)best]) best = (double)i;
+    ++best; for (k = 0; k < 2; ++k) { const double *from = k ? validation : training; v[k] = need(n, sizeof(double)); for (i = 0; i < n; ++i) v[k][i] = powers ? log10(from[i]) : from[i]; lines[k].values = v[k]; } lines[0].name = "training"; lines[1].name = "held out";
+    draw_lines(b, title, "epoch; the dashed line marks the one that was kept", x, lines, count, n, &best, count == 2, powers); free(x); free(v[0]); free(v[1]);
+}
+void page_text(buffer *b, const char *title, const char *text, size_t n) { heading(b, title); put(b, "<div class=\"scroll\"><pre>"); put_html(b, text, n); put(b, "</pre></div>\n"); }
+#define PX(v) (60+780*((v)-x0)/(x1-x0))
+#define PY(v) (280-260*((v)-y0)/(y1-y0))
 void chart_points(buffer *b, const char *title, const double *x, const double *y, size_t n) {
     double x0 = INFINITY, x1 = -INFINITY, y0, y1; size_t i, step = n/2000+1; bounds(x, n, &x0, &x1); bounds(y, n, &x0, &x1); widen(&x0, &x1); y0 = x0; y1 = x1;
-    heading(b, title); put(b, "<svg viewBox=\"0 0 860 340\" role=\"img\" aria-label=\""); put_html(b, title, strlen(title)); put(b, "\">\n"); frame(b, x0, x1, y0, y1, "actual value; predictions on the line are exact"); put(b, "<line x1=\"60\" y1=\"280\" x2=\"840\" y2=\"20\" stroke=\"var(--dim)\"/>\n");
+    heading(b, title); put(b, "<svg viewBox=\"0 0 860 340\" role=\"img\" aria-label=\""); put_html(b, title, strlen(title)); put(b, "\">\n"); frame(b, x0, x1, y0, y1, "actual value; predictions on the line are exact", 0); put(b, "<line x1=\"60\" y1=\"280\" x2=\"840\" y2=\"20\" stroke=\"var(--dim)\"/>\n");
     for (i = 0; i < n; i += step) if (isfinite(x[i]) && isfinite(y[i])) put(b, "<circle cx=\"%.1f\" cy=\"%.1f\" r=\"2.5\" fill=\"var(--a)\" fill-opacity=\".5\"/>\n", PX(x[i]), PY(y[i]));
 #undef PX
 #undef PY
