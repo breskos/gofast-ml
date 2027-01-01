@@ -5,6 +5,11 @@
 extern uint32_t stack_top, data_begin, data_end, data_source, bss_begin, bss_end;
 extern int main(void); extern void initialise_monitor_handles(void);
 void reset(void);
+/* The C library calls them at the start and the end; there is nothing to do. */
+void _init(void);
+void _fini(void);
+void _init(void) {}
+void _fini(void) {}
 static void fault(void) { abort(); }
 __attribute__((section(".vectors"), used)) static void (*const vectors[16])(void) = {(void (*)(void))(uintptr_t)&stack_top, reset, fault, fault, fault, fault, fault};
 void reset(void) {
