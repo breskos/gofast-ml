@@ -5,6 +5,7 @@
 #include "gofast/explain.h"
 #include "gofast/onnx.h"
 #include "gofast/schema.h"
+#include "gofast/series.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -31,7 +32,18 @@ typedef struct {
     const char *column;
     gf_records_encoding encoding;     /* AUTO keeps the choice open */
     const gf_text_span *levels; size_t level_count; /* order of the values, lowest first */
+    /* 1: the prediction never falls when the value grows, -1: it never rises;
+     * for numbers, durations, yes/no and orders, see gf_auto_data.monotone. */
+    int monotone;
 } gf_records_rule;
+/* A feature from the past of a record: an earlier value (LAG), the value
+ * before it minus the one steps rows earlier (DIFFERENCE), or a statistic of
+ * the last steps rows, or of a period: seconds for a date as time, or units of
+ * a numeric time. Only records of the same entity at an earlier time count. The
+ * column holds numbers or is the target; a class counts as its index. */
+typedef struct { const char *column; gf_series_kind kind; size_t steps; double period; } gf_records_series;
+typedef struct { const char *label; double weight; } gf_records_class_weight;
+#define GF_RECORDS_MAX_SERIES 64
 typedef enum { GF_RECORDS_DETECT, GF_RECORDS_CLASSIFICATION, GF_RECORDS_REGRESSION } gf_records_task;
 typedef struct {
     gf_auto_config search;            /* threshold is for the class positive */
@@ -46,6 +58,10 @@ typedef struct {
     const char *positive;             /* class of the threshold; NULL is the rarer one */
     const char *const *ignore; size_t ignore_count;
     const gf_records_rule *rules; size_t rule_count;
+    /* Without these, lags of the target are found from the step of the times.
+     * They need a time, and every candidate sees them. */
+    const gf_records_series *series; size_t series_count;
+    const gf_records_class_weight *class_weights; size_t class_weight_count; /* 1 for the others */
     int without_encoding_search;
     size_t text_dimensions;           /* features of hashing and TF-IDF (256) */
 } gf_records_config;
@@ -76,9 +92,12 @@ typedef struct {
     size_t field_count, target, time, entity; /* time and entity may be SIZE_MAX */
     const gf_label *names, *labels; size_t label_count;
     const gf_records_input *inputs; size_t input_count;
-    const size_t *lags; size_t lag_count, window; /* earlier values of the target */
+    /* Features from earlier records: their columns, each read as one number,
+     * and how they are computed. history_rows is kept per entity. */
+    const gf_records_input *sources; size_t source_count;
+    const gf_series_feature *derived; size_t derived_count, history_rows;
     gf_schema_column time_schema;
-    const size_t *groups; size_t group_count; /* inputs, then lags and window */
+    const size_t *groups; size_t group_count; /* inputs, then derived features */
     gf_auto_model model;
     size_t scratch_doubles, bytes;
 } gf_records_model;
@@ -88,9 +107,11 @@ typedef struct {
  * depends on the columns found). The other results are those of gf_auto_fit. */
 gf_status gf_records_fit(const gf_records *data, const gf_records_config *config, void *memory, size_t bytes,
                          gf_records_model *model, gf_records_report *report);
-/* The latest targets of every entity, for models with lags. Add records in
- * time order. memory is aligned as above. */
-typedef struct { uint64_t *keys; double *values; size_t *counts; size_t entities, used, depth; } gf_records_history;
+/* The latest values of every entity, for models with derived features. Records
+ * may come in any order; those older than the rows kept are dropped. For
+ * windows over a period twice the rows that training saw in one are kept; if
+ * a period holds more, its feature is missing. memory is aligned as above. */
+typedef struct { uint64_t *keys; double *times, *values; size_t *counts, *first; size_t entities, used, rows, sources; } gf_records_history;
 gf_status gf_records_history_memory(const gf_records_model *model, size_t entities, size_t *bytes);
 gf_status gf_records_history_init(gf_records_history *history, const gf_records_model *model, size_t entities, void *memory, size_t bytes);
 gf_status gf_records_history_add(gf_records_history *history, const gf_records_model *model, const gf_text_span *cells, size_t count, double value);
@@ -140,8 +161,11 @@ gf_status gf_records_explain_scratch(const gf_records_model *model, size_t *doub
 gf_status gf_records_explain(const gf_records_model *model, const gf_records_history *history, const gf_text_span *cells, size_t count,
                              size_t label, gf_auto_explanation *result, double *contributions, size_t contribution_count,
                              double *scratch, size_t scratch_count, char *text, size_t text_count);
-/* The record field of a group, and its lag (0 for an input) or window. */
-gf_status gf_records_group(const gf_records_model *model, size_t group, size_t *field, size_t *lag, size_t *window);
+/* The record field of a group; derived is NULL for an input. */
+gf_status gf_records_group(const gf_records_model *model, size_t group, size_t *field, const gf_series_feature **derived);
+/* The column, or "sales lag 7", "sales change 1", "sales mean 7", "sales max 7d"
+ * and, for a numeric time, "sales min 24t"; as snprintf. */
+size_t gf_records_group_name(const gf_records_model *model, size_t group, char *output, size_t capacity);
 /* Target of a record as a class index or value. */
 gf_status gf_records_target(const gf_records_model *model, const gf_text_span *cells, size_t count, double *value);
 /* How much accuracy, or RMSE, gets worse when the values of an input are

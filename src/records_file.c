@@ -31,18 +31,30 @@ static void input(gf_archive *a, gf_records_input *in, size_t fields, size_t *at
     in->at = *at; in->width = bound; if (bound > features-*at) { gf_archive_fail(a, GF_INVALID_FORMAT); return; } *at += bound;
     if (a->memory && a->status == GF_OK) { if (gf_records_bind(in) != GF_OK || in->width != bound) gf_archive_fail(a, GF_INVALID_FORMAT); else for (i = 0; i < bound; ++i) groups[in->at+i] = group; }
 }
+/* The features from earlier records and the columns they use. */
+static void series(gf_archive *a, gf_records_model *m) {
+    size_t i, at, one[1]; gf_records_input *sources = (gf_records_input *)(uintptr_t)m->sources; gf_series_feature *derived = (gf_series_feature *)(uintptr_t)m->derived;
+    gf_archive_size(a, &m->source_count, GF_RECORDS_MAX_SERIES); gf_archive_size(a, &m->derived_count, GF_RECORDS_MAX_SERIES); gf_archive_size(a, &m->history_rows, LIMIT); if (!m->source_count != !m->derived_count || (m->derived_count && (!m->history_rows || m->time == NONE))) gf_archive_fail(a, GF_INVALID_FORMAT);
+    if (a->status != GF_OK || !m->derived_count) return;
+    if (a->reading) { sources = gf_archive_take(a, m->source_count, sizeof *sources); derived = gf_archive_take(a, m->derived_count, sizeof *derived); m->sources = sources; m->derived = derived; }
+    for (i = 0; i < m->source_count && a->status == GF_OK; ++i) { gf_records_input in; memset(&in, 0, sizeof in); if (!a->reading) in = sources[i]; else if (sources) { at = 0; input(a, &sources[i], m->field_count, &at, one, 1, 0); continue; } at = 0; input(a, &in, m->field_count, &at, one, 1, 0); }
+    for (i = 0; i < m->derived_count && a->status == GF_OK; ++i) { gf_series_feature f; int kind, window; memset(&f, 0, sizeof f); if (!a->reading) f = derived[i];
+        kind = (int)f.kind; gf_archive_size(a, &f.source, m->source_count-1); gf_archive_int(a, &kind, GF_SERIES_STD); f.kind = (gf_series_kind)kind; gf_archive_size(a, &f.steps, 100000); gf_archive_double(a, &f.distance); window = f.kind >= GF_SERIES_MEAN;
+        if (f.distance < 0 || (window ? (f.steps == 0) == (f.distance == 0) : !f.steps || f.distance != 0) || f.steps > m->history_rows) gf_archive_fail(a, GF_INVALID_FORMAT);
+        if (a->reading && derived) derived[i] = f; }
+}
 static void walk(gf_archive *a, gf_records_model *m) {
     size_t i, at = 0, features, *groups; gf_records_input *inputs = (gf_records_input *)(uintptr_t)m->inputs; int timed = m->time != NONE;
     if (a->reading) memset(m, 0, sizeof *m);
     features = m->model.features; gf_archive_size(a, &m->field_count, LIMIT); if (m->field_count < 2) gf_archive_fail(a, GF_INVALID_FORMAT); if (a->status != GF_OK) return;
     gf_archive_size(a, &m->target, m->field_count-1); optional(a, &m->time, m->field_count); optional(a, &m->entity, m->field_count); if (a->reading) timed = m->time != NONE; if (timed) schema(a, &m->time_schema);
     gf_archive_labels(a, &m->names, m->field_count); gf_archive_size(a, &m->label_count, LIMIT); gf_archive_labels(a, &m->labels, m->label_count); gf_archive_size(a, &m->input_count, m->field_count); gf_archive_size(a, &features, LIMIT); if (!m->input_count || !features) gf_archive_fail(a, GF_INVALID_FORMAT);
-    gf_archive_size(a, &m->lag_count, 64); gf_archive_size(a, &m->window, LIMIT); gf_archive_sizes(a, &m->lags, m->lag_count, LIMIT); if (a->status != GF_OK) return;
-    if (a->reading) { if (m->window && !m->lag_count) gf_archive_fail(a, GF_INVALID_FORMAT); for (i = 0; i < m->lag_count && m->lags; ++i) if (!m->lags[i]) gf_archive_fail(a, GF_INVALID_FORMAT);
+    series(a, m); if (a->status != GF_OK) return;
+    if (a->reading) {
         inputs = gf_archive_take(a, m->input_count, sizeof *inputs); if (!gf_archive_fits(a, features, 1)) return; groups = gf_archive_take(a, features, sizeof *groups); m->inputs = inputs; m->groups = groups; } else groups = NULL;
     for (i = 0; i < m->input_count && a->status == GF_OK; ++i) { gf_records_input local, *in = &local; if (a->reading && inputs) in = &inputs[i]; memset(&local, 0, sizeof local); if (!a->reading) local = inputs[i];
         input(a, in, m->field_count, &at, groups, features, i); }
-    if (a->reading && a->status == GF_OK) { size_t lags = m->lag_count+(m->window > 1); if (at+lags != features) gf_archive_fail(a, GF_INVALID_FORMAT); m->group_count = m->input_count+lags; if (groups && a->status == GF_OK) for (i = at; i < features; ++i) groups[i] = m->input_count+i-at; }
+    if (a->reading && a->status == GF_OK) { size_t derived = m->derived_count; if (at+derived != features) gf_archive_fail(a, GF_INVALID_FORMAT); m->group_count = m->input_count+derived; if (groups && a->status == GF_OK) for (i = at; i < features; ++i) groups[i] = m->input_count+i-at; }
     gf_auto_model_walk(a, &m->model); if (a->status == GF_OK && a->reading && (m->model.features != features || m->model.classes != m->label_count)) gf_archive_fail(a, GF_INVALID_FORMAT);
     if (a->reading) m->scratch_doubles = features+256+m->model.scratch_doubles;
 }

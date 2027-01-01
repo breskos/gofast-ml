@@ -20,6 +20,7 @@ static inline void *take(arena *a, size_t count, size_t size, int top) {
 #define TRY(call) do { status = (call); if (status != GF_OK) return status; } while (0)
 /* An upper bound of the memory of a search; outputs is 1 for values. */
 gf_status gf_auto_memory_bound(size_t rows, size_t width, size_t outputs, int categorical, int timed, size_t *bytes);
+gf_status gf_auto_settings_bound(size_t rows, size_t width, size_t classes, const gf_auto_config *config, size_t *bytes);
 /* The memory of a forest at the low end of an arena, and its size. */
 gf_status gf_auto_forest_bytes(const gf_hoeffding_forest_config *config, size_t *bytes);
 gf_status gf_auto_forest_new(arena *a, const gf_hoeffding_forest_config *config, gf_hoeffding_forest **forest);

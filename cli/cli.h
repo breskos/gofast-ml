@@ -53,6 +53,13 @@ void chart_bars(buffer *b, const char *title, const char *const *names, const do
 typedef struct { const char *name; const double *values; } line;
 void chart_lines(buffer *b, const char *title, const char *x_name, const double *x, const line *lines, size_t line_count, size_t count, const double *marks, size_t mark_count);
 void chart_points(buffer *b, const char *title, const double *x, const double *y, size_t count);
+/* settings.c: 2 after a message */
+int set_setting(gf_auto_settings *settings, const char *key, const char *value);
+int learner_named(const char *name, gf_auto_learner *learner);
+int parse_candidates(const char *text, gf_auto_settings *out, size_t *count);
+int parse_class_weights(const list *items, gf_records_class_weight *out, size_t *count);
+int parse_monotone(const list *items, gf_records_rule *rules, size_t *count, size_t capacity);
+int parse_series(const list *items, const char *name, gf_series_kind kind, gf_records_series *out, size_t *count);
 /* quality.c */
 typedef struct { size_t rows, classes; uint64_t *cells; gf_class_summary summary; gf_score_metrics scores; double macro_auc; gf_regression_metrics values; double inside; int has_interval; } quality;
 int measure(const gf_records_model *model, const prediction_set *set, quality *q);

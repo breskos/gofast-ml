@@ -32,12 +32,58 @@ typedef struct {
     /* 0: every candidate uses all columns. Otherwise the columns from this one
      * on, such as lags of the target, belong to linear-lags and trees-lags. */
     size_t base_features;
+    const double *class_weights;      /* optional, one per class: times the weight of a row */
+    /* Optional, one per feature: 1 if a value or the probability of class 1
+     * never falls when the feature grows, -1 if it never rises, 0 for free
+     * ones. Numbers only, and not for more than two classes. Only trees keep to
+     * it, so no other learner competes then. */
+    const signed char *monotone;
 } gf_auto_data;
 typedef enum { GF_AUTO_LINEAR, GF_AUTO_TREES, GF_AUTO_NETWORK, GF_AUTO_COMBINED, GF_AUTO_FOREST } gf_auto_learner;
 /* DEFAULT is accuracy, balanced accuracy for a rare class, RMSE for values and
  * MAE for values with outliers. */
-typedef enum { GF_AUTO_SCORE_DEFAULT, GF_AUTO_SCORE_ACCURACY, GF_AUTO_SCORE_BALANCED_ACCURACY, GF_AUTO_SCORE_LOG_LOSS,
+typedef enum { GF_AUTO_SCORE_DEFAULT, GF_AUTO_SCORE_ACCURACY, GF_AUTO_SCORE_BALANCED_ACCURACY, GF_AUTO_SCORE_MACRO_F1,
+               GF_AUTO_SCORE_MACRO_AUC, GF_AUTO_SCORE_LOG_LOSS, GF_AUTO_SCORE_BRIER,
                GF_AUTO_SCORE_RMSE, GF_AUTO_SCORE_MAE, GF_AUTO_SCORE_R2 } gf_auto_score;
+/* "macro-f1" and the like; NULL for DEFAULT and unknown scores. */
+const char *gf_auto_score_name(gf_auto_score score);
+int gf_auto_score_maximize(gf_auto_score score);
+/* Of values: the mean with SQUARED, the median with ABSOLUTE. HUBER is squared
+ * up to huber_delta standard deviations of the target and linear beyond, which
+ * outliers move less. Trees have the first two, linear models the first. */
+typedef enum { GF_AUTO_LOSS_SQUARED, GF_AUTO_LOSS_ABSOLUTE, GF_AUTO_LOSS_HUBER } gf_auto_loss;
+typedef enum { GF_AUTO_TANH, GF_AUTO_RELU, GF_AUTO_SIGMOID } gf_auto_activation;
+#define GF_AUTO_MAX_LAYERS 4
+#define GF_AUTO_MAX_CANDIDATES 12
+#define GF_AUTO_MAX_MEMBERS 8
+/* One candidate with settings of the caller; zero values select the defaults
+ * in brackets. Fields of other learners are ignored. */
+typedef struct {
+    gf_auto_learner learner;          /* LINEAR, TREES or NETWORK */
+    const char *name;                 /* in the report (the learner) */
+    double learning_rate;             /* trees (0.1), networks (0.01) */
+    double l2;                        /* linear models and leaves of trees */
+    size_t rounds, depth, min_leaf;   /* trees: at most (200), (5), (by the rows) */
+    double subsample, column_sample;  /* trees: shares per tree (1) */
+    int gaps_in_trees;                /* missing values go to the trees, not the median */
+    int categories_in_trees;          /* split by sets, not one feature per category */
+    size_t hidden[GF_AUTO_MAX_LAYERS]; /* networks: sizes of the hidden layers (32) */
+    size_t epochs, batch_size;        /* at most (200), (32) */
+    gf_auto_activation activation;    /* of the hidden layers */
+    int layer_norm; double dropout, weight_decay;
+    gf_auto_loss loss; double huber_delta; /* (1) */
+    int balanced;                     /* balanced class weights */
+    double vote;                      /* weight in an ensemble by vote; all 0 is equal */
+} gf_auto_settings;
+/* AUTO lets a vote and a stack of the best of every learner compete. The
+ * others make an ensemble of all candidates given, 2 to GF_AUTO_MAX_MEMBERS. */
+typedef enum { GF_AUTO_ENSEMBLE_AUTO, GF_AUTO_ENSEMBLE_VOTING, GF_AUTO_ENSEMBLE_STACKING } gf_auto_ensemble;
+/* BEST keeps the one that lowers the log loss more, or none; the others are
+ * taken in any case. */
+typedef enum { GF_AUTO_CALIBRATION_BEST, GF_AUTO_CALIBRATION_PLATT, GF_AUTO_CALIBRATION_ISOTONIC } gf_auto_calibration;
+/* One epoch of a network of the final model; validation_loss is NaN if no rows
+ * are held out. */
+typedef struct { size_t member, epoch; double training_loss, validation_loss; } gf_auto_epoch;
 /* Zero values select the defaults. */
 typedef struct {
     gf_auto_goal goal;
@@ -45,10 +91,17 @@ typedef struct {
     double tolerance;                 /* for speed and size (0.01) */
     size_t max_model_bytes;
     double max_latency_seconds;
+    double max_training_seconds;      /* on all rows, needs clock */
     size_t folds;                     /* (5) */
     uint64_t seed;
     int without_linear, without_trees, without_networks, without_ensembles, without_calibration;
     const gf_threshold_goal *threshold; /* optional, two classes, for class 1 */
+    gf_auto_calibration calibration;
+    /* Candidates of the caller in place of the built-in list, at most
+     * GF_AUTO_MAX_CANDIDATES, simplest first. Without tuning and ensembles one
+     * candidate is a model with just these settings. */
+    const gf_auto_settings *candidates; size_t candidate_count;
+    gf_auto_ensemble ensemble;
     size_t trials;                    /* settings tried around the winner (12, at most 32) */
     int without_tuning, without_intervals;
     double interval_low, interval_high; /* quantiles of the interval (0.1, 0.9) */
@@ -65,10 +118,10 @@ typedef struct {
      * number of operations, and equal seeds give equal choices. */
     double (*clock)(void *user);
     int (*should_stop)(void *user);   /* optional budget; keeps what is complete */
+    void (*on_epoch)(const gf_auto_epoch *epoch, void *user); /* optional */
     void *user;
 } gf_auto_config;
 #define GF_AUTO_MAX_RESULTS 16
-#define GF_AUTO_MAX_MEMBERS 3
 typedef struct {
     const char *name, *description;
     gf_auto_learner learner;
@@ -83,7 +136,7 @@ typedef struct {
     gf_auto_candidate before, after;  /* the winner and the best setting */
     /* the best setting; fields of other learners are zero */
     double learning_rate, l2, subsample, dropout, weight_decay;
-    size_t rounds, depth, min_leaf, hidden[2];
+    size_t rounds, depth, min_leaf, hidden[GF_AUTO_MAX_LAYERS];
 } gf_auto_tuning;
 typedef struct {
     gf_auto_result results[GF_AUTO_MAX_RESULTS]; size_t count;

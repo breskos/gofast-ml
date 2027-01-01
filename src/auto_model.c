@@ -46,7 +46,7 @@ static size_t walk_member(gf_archive *a, gf_auto_member *m, size_t features, siz
     m->learner = (gf_auto_learner)learner; gf_archive_int(a, &m->native, 1); gf_archive_size(a, &m->inputs, features); gf_archive_size(a, &m->width, LIMIT); if (!m->inputs || !m->width) gf_archive_fail(a, GF_INVALID_FORMAT);
     if (m->native) { if (m->width != m->inputs || m->learner != GF_AUTO_TREES) gf_archive_fail(a, GF_INVALID_FORMAT); }
     else {
-        size_t f, width = 0; gf_archive_doubles(a, &m->fill, m->inputs, 0); gf_archive_doubles(a, &m->mean, m->inputs, 0); gf_archive_doubles(a, &m->factor, m->inputs, 0); gf_archive_sizes(a, &m->codes, m->inputs, 255); gf_archive_bytes(a, &m->indicator, m->inputs);
+        size_t f, width = 0; gf_archive_doubles(a, &m->fill, m->inputs, m->learner == GF_AUTO_TREES); /* NaN leaves gaps to the trees */ gf_archive_doubles(a, &m->mean, m->inputs, 0); gf_archive_doubles(a, &m->factor, m->inputs, 0); gf_archive_sizes(a, &m->codes, m->inputs, 255); gf_archive_bytes(a, &m->indicator, m->inputs);
         if (a->status == GF_OK && m->codes) { for (f = 0; f < m->inputs; ++f) { if (m->indicator[f] > 1) gf_archive_fail(a, GF_INVALID_FORMAT); width += m->codes[f] ? m->codes[f] : 1+(size_t)m->indicator[f]; } if (width != m->width) gf_archive_fail(a, GF_INVALID_FORMAT); }
     }
     gf_archive_doubles(a, &m->average, m->width, 1); gf_archive_double(a, &m->target_mean); gf_archive_double(a, &m->target_scale); scratch = m->width;

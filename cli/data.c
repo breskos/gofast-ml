@@ -61,7 +61,7 @@ int write_model(const char *path, const gf_records_model *m, size_t *bytes) {
 }
 int align_table(const csv_table *t, const gf_records_model *m, int target, gf_text_span **out) {
     size_t *from = need(m->field_count, sizeof *from), f, i, k; gf_text_span *cells;
-    for (f = 0; f < m->field_count; ++f) { int wanted = f == m->target ? target : m->entity == f || (m->lag_count && m->time == f); for (k = 0; k < m->input_count; ++k) wanted = wanted || m->inputs[k].field == f;
+    for (f = 0; f < m->field_count; ++f) { int wanted = f == m->target ? target : m->entity == f || (m->derived_count && m->time == f); for (k = 0; k < m->input_count; ++k) wanted = wanted || m->inputs[k].field == f;
         for (i = 0; i < t->fields; ++i) if (t->names[i].length == m->names[f].length && !memcmp(t->names[i].data, m->names[f].data, m->names[f].length)) break;
         if (i == t->fields) { if (wanted) { free(from); return fail("the data has no column \"%.*s\", which the model needs", (int)m->names[f].length, m->names[f].data); } from[f] = SIZE_MAX; } else from[f] = i; }
     cells = need(t->rows*m->field_count, sizeof *cells); for (i = 0; i < t->rows; ++i) for (f = 0; f < m->field_count; ++f) cells[i*m->field_count+f] = from[f] == SIZE_MAX ? span("") : t->cells[i*t->fields+from[f]];
@@ -129,14 +129,14 @@ static int time_of(const gf_records_model *m, const gf_text_span *row, double *t
     return gf_parse_float(c.data, c.length, t) == GF_OK;
 }
 int predict_all(const gf_records_model *m, const gf_text_span *cells, size_t rows, const gf_text_span *past, size_t past_rows, int truth, prediction_set *s) {
-    size_t i, n, nt = 0, total = past_rows+rows, room; double *scratch = scratch_for(m, &n); char *text; moment *order = need(total, sizeof *order); gf_records_history h; void *memory = NULL; int bad = 0; memset(s, 0, sizeof *s); memset(&h, 0, sizeof h);
+    size_t i, n, nt = 0, total = past_rows+rows, room, entities = m->entity == SIZE_MAX ? 1 : total < 100000 ? total : 100000; double *scratch = scratch_for(m, &n); char *text; moment *order = need(total, sizeof *order); gf_records_history h; void *memory = NULL; int bad = 0; memset(s, 0, sizeof *s); memset(&h, 0, sizeof h);
     s->rows = rows; s->outputs = m->label_count ? m->label_count : 1; s->p = need(rows, sizeof *s->p); s->scores = need(rows*s->outputs, sizeof(double)); s->truth = need(rows, sizeof(double));
 #define ROW(i) ((i) < past_rows ? past+(i)*m->field_count : cells+((i)-past_rows)*m->field_count)
-    for (i = 0; i < total; ++i) { size_t k = gf_records_text_scratch(ROW(i), m->field_count); if (k > nt) nt = k; order[i].row = i; if (m->lag_count && !time_of(m, ROW(i), &order[i].time)) { bad = fail("row %zu: the time \"%.*s\" cannot be read", i+1, (int)ROW(i)[m->time].length, ROW(i)[m->time].data); break; } }
-    text = need(nt, 1); if (!bad && m->lag_count) { qsort(order, total, sizeof *order, by_time); if (gf_records_history_memory(m, total < 100000 ? total : 100000, &room) != GF_OK) bad = fail("too many series"); else { memory = need(room, 1); gf_records_history_init(&h, m, total < 100000 ? total : 100000, memory, room); } }
+    for (i = 0; i < total; ++i) { size_t k = gf_records_text_scratch(ROW(i), m->field_count); if (k > nt) nt = k; order[i].row = i; if (m->derived_count && !time_of(m, ROW(i), &order[i].time)) { bad = fail("row %zu: the time \"%.*s\" cannot be read", i+1, (int)ROW(i)[m->time].length, ROW(i)[m->time].data); break; } }
+    text = need(nt, 1); if (!bad && m->derived_count) { qsort(order, total, sizeof *order, by_time); if (gf_records_history_memory(m, entities, &room) != GF_OK) bad = fail("too many series"); else { memory = need(room, 1); gf_records_history_init(&h, m, entities, memory, room); } }
     for (i = 0; !bad && i < total; ++i) { size_t row = order[i].row; const gf_text_span *c = ROW(row); double y = NAN; int known = gf_records_target(m, c, m->field_count, &y) == GF_OK && isfinite(y); gf_status status;
-        if (row >= past_rows) { size_t k = row-past_rows; status = gf_records_predict(m, m->lag_count ? &h : NULL, c, m->field_count, s->scores+k*s->outputs, s->outputs, &s->p[k], scratch, n, text, nt); if (status != GF_OK) { bad = fail("record %zu does not fit the model: %s", k+1, status == GF_INVALID_FORMAT ? "a value does not have the kind its column had in training" : gf_status_string(status)); break; } s->truth[k] = known ? y : NAN; if (truth && !known) { bad = fail("record %zu has no valid value for the target \"%.*s\"", k+1, (int)m->names[m->target].length, m->names[m->target].data); break; } if (!known) y = s->p[k].value; }
-        if (m->lag_count && isfinite(y) && gf_records_history_add(&h, m, c, m->field_count, y) != GF_OK) bad = fail("more than 100000 series"); }
+        if (row >= past_rows) { size_t k = row-past_rows; status = gf_records_predict(m, m->derived_count ? &h : NULL, c, m->field_count, s->scores+k*s->outputs, s->outputs, &s->p[k], scratch, n, text, nt); if (status != GF_OK) { bad = fail("record %zu does not fit the model: %s", k+1, status == GF_INVALID_FORMAT ? "a value does not have the kind its column had in training" : gf_status_string(status)); break; } s->truth[k] = known ? y : NAN; if (truth && !known) { bad = fail("record %zu has no valid value for the target \"%.*s\"", k+1, (int)m->names[m->target].length, m->names[m->target].data); break; } if (!known) y = m->label_count ? (double)s->p[k].class_index : s->p[k].value; }
+        if (m->derived_count && isfinite(y) && gf_records_history_add(&h, m, c, m->field_count, y) != GF_OK) bad = fail("row %zu cannot become the past of others: too many series, or a value that is no number", row+1); }
 #undef ROW
     free(order); free(scratch); free(text); free(memory); if (bad) free_predictions(s);
     return bad;
