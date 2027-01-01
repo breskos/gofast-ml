@@ -8,8 +8,8 @@ Sizes are unsigned 64-bit numbers, flags and enumerations one byte, node fields 
 
 | Part | Content |
 | --- | --- |
-| header | features, classes (0 for values), number of members (1 to 3) |
-| each member | learner, native flag, input columns, encoded width; unless native: fill, mean, factor, codes and indicator per column; averages of the encoded features; mean and scale of the target; then the learner |
+| header | features, classes (0 for values), number of members (1 to 8) |
+| each member | learner, native flag, input columns, encoded width; unless native: fill (NaN leaves gaps to the trees), mean, factor, codes and indicator per column; averages of the encoded features; mean and scale of the target; then the learner |
 | linear | weights by class, biases |
 | trees | base, loss, quantile, best loss, number of trees; per tree the counts, nodes and category codes |
 | network | number of layers; per layer outputs, activation, normalization flag, gain and shift, weights, biases |
@@ -19,6 +19,6 @@ Sizes are unsigned 64-bit numbers, flags and enumerations one byte, node fields 
 
 ## `GFRECS1\n`
 
-The fields of the record with their names, the target, the columns for time and series, the class names, the lags and window of the target, and for every input its field, encoding, width, detected format and vocabulary. The content of a `GFAUTO1` file follows, without its magic and checksum.
+The fields of the record with their names, the target, the columns for time and series, the class names, the features from earlier records with the columns they use and the rows to keep per series, and for every input its field, encoding, width, detected format and vocabulary. The content of a `GFAUTO1` file follows, without its magic and checksum.
 
 A new version of a format gets a new magic; files are not converted.

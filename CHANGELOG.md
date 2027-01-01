@@ -19,6 +19,14 @@ The first version, in development, on the way to the feature set of gopher-learn
 - **Checks in ONNX Runtime and on an emulated Cortex-M4F,** `make onnx-models` and `make device`.
 - **The [`gofast` command](docs/cli.md):** `auto`, `train`, `evaluate`, `predict`, `explain`, `doctor`, `export`, `import`, `serve`, `stream`, `datasets` and `try`, with HTML reports.
 - **ONNX import, `gf_onnx_read`:** [tabular models](docs/onnx-import.md) of other tools, with their scaling folded in; other graphs are refused with a reason. `gf_onnx_auto_write` exports chosen models.
+- **Names in ONNX files:** the columns, classes, target and the values of categories are in the metadata, see [ONNX](docs/onnx-import.md). `gf_onnx_auto_write` also exports calibrations and thresholds, trees with sets of categories become `TreeEnsemble`, `gf_records_onnx_write` exports a model on raw records, and the import reads all of it back.
+- **Settings of the caller:** `config.candidates` replaces the built-in candidates with sizes, learning rates, losses (absolute, Huber) and ways to treat missing values and categories; `config.ensemble` combines them by vote or stack. Monotone columns, class weights and a chosen calibration work for every search, and `gofast train` and `auto` have options for all of it.
+- **Features from the past of any column:** lags, differences and windows over rows or a period, with mean, minimum, maximum and standard deviation.
+- **More scores to search by:** macro F1, macro AUC and Brier score, and a limit for the training time.
+- **Searches over grids, `gofast/grid.h`:** settings of trees, networks and linear models, with the folds and results of the reference.
+- **Several threads:** searches, grids and trees take threads of the caller through `gofast/parallel.h`; `gofast/threads.h` is a pool of POSIX threads. The results do not depend on their number.
+- **Printed tables, `gofast/text.h`:** confusion matrix, metrics of a class and the layers of a network.
+- **Reports with the losses of every epoch, the layers of the network and the findings of the doctor.**
 - **Training doctor and repeated training, `gofast/doctor.h`.**
 - **`make bench` and `make embedded-size`.**
 - **Epoch training for networks with batch normalization:** `gf_batch_network_fit` with schedules, weights, custom losses, validation, early stopping and hooks.
@@ -26,7 +34,12 @@ The first version, in development, on the way to the feature set of gopher-learn
 - **Reference data in [tests/fixtures](tests/fixtures/README.md):** expected results as plain data, compared by the C tests.
 
 ### Changed
-- **Faster training:** boosted trees compute one of two children from its parent when they get `histograms`, about four times faster on 10000 rows with 20 features; networks train about twice as fast with Adam.
+- **The ONNX writers take names** as a new argument, which may be NULL. Classifiers have the outputs `probabilities` and `label`, values `value`; `gf_onnx_auto_write` needs no memory anymore, and a full buffer reports the bytes needed.
+- **The balanced accuracy of a search** is the mean of recall and specificity over the classes, as in `evaluation.h`.
+- **`gf_restart_fit`** draws all random numbers from one stream and equals the engine of the reference.
+- **`gofast serve` answers several requests at the same time** and keeps snapshots of versions.
+- **Models on raw records** keep the history of a series by time, so records may arrive in any order; `gf_records_group` and the history functions changed for it.
+- **Faster training:** boosted trees compute one of two children from its parent when they get `histograms`, about five times faster on 10000 rows with 20 features; networks train about twice as fast with Adam.
 - **`gf_tree_node` is smaller:** flags are bytes, category positions 32 bits.
 - **The online service takes networks or online forests,** keeps any number of versions for a rollback, scales inputs and targets, refuses inputs outside a range, tries other classes with a set probability, scores anomalies, calls hooks and counts what happened. `gf_service_init` takes its parts in one structure, and feedback is a class or a value. Saved event states are version 2.
 - **Online trees replace the trees with fixed edges;** `gf_hoeffding_config` has defaults for everything but the shape.
@@ -47,4 +60,4 @@ The first version, in development, on the way to the feature set of gopher-learn
 - **The binary files for linear and logistic raw models and the JSON for numeric raw models;** the new file covers every kind.
 
 ### Tests
-- Line coverage is 99.37 % (from 17.51 %): column kinds and values, online networks, 19 configurations of boosted trees, 13 training runs of networks, classic models, calibration, metrics, losses, searches, anomaly detection, online trees, the service, automatic choice, ONNX files and damaged input. `make check-cli` runs the command end to end.
+- Line coverage is 99.42 % (from 17.51 %): column kinds and values, online networks, 19 configurations of boosted trees, 13 training runs of networks, classic models, calibration, metrics, losses, searches over grids, repeated training, anomaly detection, online trees, the service, automatic choice, ONNX files and damaged input. `make check-cli` runs the command end to end.

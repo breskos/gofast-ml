@@ -37,13 +37,14 @@ What exists of the features of each gopher-learn release is in [docs/reference-r
 
 ## v0.3.0 — Trees, in batches and online
 
-- Boosted trees in model files: done; with every option on raw records
+- Boosted trees in model files and with every option on raw records: done
 - Hoeffding trees with linear leaves, and forests that save in every state: done
 
 ## v0.4.0 — Automatic model choice and ensembles
 
 - Cross-validated choice for tables of numbers with preprocessing fitted inside each fold, and a report that explains it: done
 - The same from raw records, with the encoding chosen per column, lag features and tuning of the winner: done
+- Settings, losses, constraints, class weights and ensembles of the caller, searches over grids, and several threads: done
 - Files for chosen models and ensembles: done
 
 ## v0.5.0 — Production online learning
@@ -56,13 +57,14 @@ What exists of the features of each gopher-learn release is in [docs/reference-r
 - Contributions and intervals for models on raw records: done
 - ONNX import of the documented subset: done
 - Exported models checked in ONNX Runtime: done in CI
+- Names of columns, classes and categories in the files, calibration, thresholds and sets of categories: done
 
 ## v0.7.0 — Command line and tools
 
 - Train, evaluate, predict and serve from the command line: done
 - HTML report, training doctor and stream simulator: done
 - Online forests on raw records, for `train` and `serve -learn`: done
-- Settings of the learners, losses, monotone columns and hand-made lags for `train`; several requests at a time
+- Settings of the learners, losses, monotone columns and hand-made lags for `train`; several requests at a time: done
 
 ## v0.8.0 — Embedded systems
 

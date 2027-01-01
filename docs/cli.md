@@ -42,9 +42,28 @@ gofast serve orders.gf
 - `-goal balanced` takes the simplest model within one standard deviation of the best; `accuracy`, `speed` and `size` do what they say, within `-max-size`, `-max-latency` and `-budget`.
 - A complete date column orders the records, so that every fold is scored on later records. `-time -` turns that off, `-gap 30d` leaves out a period before every test part, and for a regression with a regular step earlier values of the target join as candidates (`linear-lags`, `trees-lags`); `-entity` tells several series apart.
 - `-threshold max-false-positive-rate=0.01` and the like choose the decision threshold of two classes, `-positive` names the class to find.
-- The same seed gives the same choice, except with `-budget`, `-max-latency` or `-goal speed`, which depend on the clock.
+- The same seed gives the same choice, except with `-budget`, `-max-latency`, `-max-train` or `-goal speed`, which depend on the clock.
 
-`-report report.html` writes one HTML file without scripts: the candidates, the columns, the quality on held-out rows and the importance of the columns.
+`-report report.html` writes one HTML file without scripts: the candidates, the columns, the quality on held-out rows and the importance of the columns; for a network also its layers, the losses of every epoch and what the doctor finds. `evaluate -details` prints every metric of every class, `explain -json` writes JSON.
+
+## Settings
+
+`train` compares the built-in sizes of a learner, unless a setting is given; then it trains one model with it.
+
+| Learner | Settings |
+| --- | --- |
+| network | `-hidden 64x32`, `-epochs`, `-batch`, `-rate`, `-activation tanh`, `relu` or `sigmoid`, `-dropout`, `-layer-norm true`, `-decay`, `-loss squared`, `absolute` or `huber=1.5` |
+| trees | `-trees`, `-depth`, `-rate`, `-min-leaf`, `-subsample`, `-l2`, `-loss squared` or `absolute`, `-gaps trees` and `-categories trees`, which leave missing values and categories to the trees |
+| linear | `-l2` |
+
+For `train` and `auto`:
+
+- `-candidates "linear; trees depth=3 trees=100; network hidden=64x32"` replaces the built-in candidates, and `-ensemble voting` or `stacking` combines all of them (`vote=2` weighs one).
+- `-monotone income=+1,debt=-1` keeps the prediction rising or falling with a column; only trees compete then.
+- `-class-weights fraud=20` weighs the rows of a class.
+- `-lags demand=1,24,168`, `-diffs temperature=1` and `-windows demand=mean:24,max:7d` add earlier values, changes and statistics (`mean`, `min`, `max`, `std`) of any column with numbers, per `-entity` and in the order of `-time`. A window counts rows, or a period: `d`, `h`, `m`, `s`, and `t` for the units of a numeric time.
+- `-metric` takes `accuracy`, `balanced-accuracy`, `macro-f1`, `macro-auc`, `log-loss`, `brier`, `rmse`, `mae` and `r2`; `-max-train 30s` limits the training time on all rows; `-calibration platt` or `isotonic` takes one in any case.
+- `-threads` sets the number of threads, one per processor by default. The result does not depend on it.
 
 ## Server
 
@@ -65,7 +84,9 @@ curl -d '{"plan": "Basic", "age": 41}' http://127.0.0.1:8080/predict
 
 With `-learn`, a network or a forest keeps learning from feedback: a shadow copy trains, a network with replayed samples, and goes live only if it does as well as the live one on a rolling holdout. `-save` writes every version to a model file and `-state` keeps pending predictions and replay across restarts. `-anomaly 0.01` flags about this share of the records as unusual.
 
-The server takes one request at a time, up to 8 MB, and closes the connection after the answer. It has no encryption and no login: it listens on 127.0.0.1 by default, and anything beyond that belongs behind a proxy.
+`-snapshots folder` keeps a file of each of the last four versions.
+
+The server answers 8 requests at the same time (`-threads`), so a slow client does not hold up others; predictions that learn or look for anomalies take turns. It takes requests up to 8 MB and closes the connection after the answer. It has no encryption and no login: it listens on 127.0.0.1 by default, and anything beyond that belongs behind a proxy.
 
 ## Limits
 
