@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "gofast/doctor.h"
+#include "gofast/evaluation.h"
 #include "gofast/split.h"
 #include <math.h>
 #include <string.h>
@@ -75,49 +76,50 @@ static gf_status restart_defaults(const gf_dense_network *net, size_t rows, cons
     if (c->learning_rate == 0) c->learning_rate = .4;
     if (c->decay == 0) c->decay = .005;
     if (c->training_share == 0) c->training_share = .7;
-    return c->learning_rate > 0 && isfinite(c->learning_rate) && c->decay > 0 && c->training_share > 0 && c->training_share < 1 && c->learning_rate/c->decay < 1e6 && c->best >= GF_BEST_ACCURACY && c->best <= GF_BEST_LOSS ? GF_OK : GF_INVALID_ARGUMENT;
+    return c->learning_rate > 0 && isfinite(c->learning_rate) && c->decay > 0 && c->training_share > 0 && c->training_share < 1 && c->learning_rate/c->decay < 1e6 && c->best >= GF_BEST_ACCURACY && c->best <= GF_BEST_DISTANCE ? GF_OK : GF_INVALID_ARGUMENT;
 }
 gf_status gf_restart_workspace(const gf_dense_network *net, size_t rows, const gf_restart_config *config, size_t *doubles, size_t *indices) {
     gf_restart_config c; size_t p, t, w, in, out; gf_status status; if (!doubles || !indices) return GF_INVALID_ARGUMENT;
     TRY(restart_defaults(net, rows, config, &c)); TRY(gf_dense_requirements(net, &p, &t)); TRY(gf_dense_fit_workspace(net, rows, c.batch_size < rows ? c.batch_size : rows, &w)); in = net->layers[0].inputs; out = net->layers[net->count-1].outputs;
-    if (rows > SIZE_MAX/64/(in+out) || w > SIZE_MAX/64 || t > SIZE_MAX/64) return GF_OVERFLOW;
-    *doubles = rows*(in+out)+2*(t-2*p)+w+p+out+3*out; *indices = 4*rows+2*out; return GF_OK;
+    if (rows > SIZE_MAX/64/(in+out) || w > SIZE_MAX/64 || t > SIZE_MAX/64 || out > SIZE_MAX/64/out) return GF_OVERFLOW;
+    *doubles = rows*(in+out)+2*(t-2*p)+w+p+out+(out*out*sizeof(uint64_t)+sizeof(double)-1)/sizeof(double); *indices = 3*rows+out+1; return GF_OK;
 }
-static gf_status score(const gf_dense_network *net, const double *x, const double *y, size_t rows, gf_best best, double *scratch, size_t p, double *out, double *tally, double *result) {
-    size_t i, j, in = net->layers[0].inputs, k = net->layers[net->count-1].outputs, right = 0, present = 0; double sum = 0; gf_status status;
+/* Higher is better. */
+static gf_status score(const gf_dense_network *net, const double *x, const double *y, size_t rows, gf_best best, double *scratch, size_t p, double *out, uint64_t *cells, double *result) {
+    size_t i, j, in = net->layers[0].inputs, k = net->layers[net->count-1].outputs; double sum = 0; gf_confusion m; gf_class_summary all; gf_class_metrics one; gf_status status;
     if (best == GF_BEST_LOSS) { double loss; TRY(gf_dense_loss(net, x, rows*in, y, rows*k, rows, &loss, scratch, p)); *result = -loss; return GF_OK; }
-    memset(tally, 0, 3*k*sizeof *tally); for (i = 0; i < rows; ++i) { size_t a = 0, b = 0; TRY(gf_dense_predict(net, x+i*in, in, out, k, scratch, p)); for (j = 1; j < k; ++j) { if (out[j] > out[a]) a = j; if (y[i*k+j] > y[i*k+b]) b = j; } right += a == b; ++tally[3*b]; ++tally[3*a+1]; tally[3*b+2] += a == b; }
-    if (best == GF_BEST_ACCURACY) { *result = (double)right/(double)rows; return GF_OK; }
-    for (j = 0; j < k; ++j) if (tally[3*j] > 0) { ++present; sum += best == GF_BEST_F1 ? 2*tally[3*j+2]/(tally[3*j]+tally[3*j+1]) : tally[3*j+2]/tally[3*j]; }
-    *result = sum/(double)present; return GF_OK;
+    TRY(gf_confusion_init(&m, k, cells, k*k));
+    for (i = 0; i < rows; ++i) { size_t a = 0, b = 0; double d = 0; TRY(gf_dense_predict(net, x+i*in, in, out, k, scratch, p)); for (j = 0; j < k; ++j) { double e = out[j]-y[i*k+j]; d += e*e; if (out[j] > out[a]) a = j; if (y[i*k+j] > y[i*k+b]) b = j; } sum += d/2; if (k > 1) TRY(gf_confusion_add(&m, b, a)); }
+    if (best == GF_BEST_DISTANCE) { *result = -sum; return isfinite(sum) ? GF_OK : GF_OVERFLOW; }
+    TRY(gf_confusion_summary(&m, &all)); if (best != GF_BEST_CLASS_ACCURACY) { *result = best == GF_BEST_ACCURACY ? all.accuracy : best == GF_BEST_F1 ? all.macro_f1 : all.macro_balanced_accuracy; return GF_OK; }
+    for (sum = 0, j = 0; j < k; ++j) { TRY(gf_confusion_class(&m, j, &one)); sum += one.accuracy; }
+    *result = sum/(double)k; return GF_OK;
 }
 static void copy_network(const gf_dense_network *from, gf_dense_network *to) { size_t i; for (i = 0; i < from->count; ++i) { const gf_dense_layer *a = &from->layers[i]; gf_dense_layer *b = &to->layers[i]; memcpy(b->weights, a->weights, a->inputs*a->outputs*sizeof(double)); memcpy(b->biases, a->biases, a->outputs*sizeof(double)); if (a->gain) { memcpy(b->gain, a->gain, a->outputs*sizeof(double)); memcpy(b->shift, a->shift, a->outputs*sizeof(double)); } } }
 gf_status gf_restart_fit(gf_dense_network *net, gf_dense_network *best, const double *inputs, const double *targets, const size_t *classes, size_t rows, const gf_restart_config *config, gf_restart_report *report, double *scratch, size_t ns, size_t *indices, size_t ni) {
-    gf_restart_config c; gf_restart_report r; size_t nd, nn, p, t, w, i, j, in, k, train = 0, at, last, try_, *part, *work, *tally; double *x, *y, *first, *second, *fit, *values, *out; gf_best goal; gf_status status;
+    gf_restart_config c; gf_restart_report r; size_t nd, nn, p, t, w, i, j, in, k, train, try_, *order, *work, *starts; double *x, *y, *first, *second, *fit, *values, *out; uint64_t *cells; gf_best goal; gf_random g; gf_status status;
     if (!best || !inputs || (!targets && !classes) || !report || !scratch || !indices) return GF_INVALID_ARGUMENT;
     TRY(gf_restart_workspace(net, rows, config, &nd, &nn)); if (ns < nd || ni < nn) return GF_BUFFER_TOO_SMALL;
     TRY(restart_defaults(net, rows, config, &c)); TRY(gf_dense_requirements(net, &p, &t)); if (c.batch_size > rows) c.batch_size = rows;
     if (best->count != net->count || !best->layers || best->layers == net->layers) return GF_DIMENSION_MISMATCH;
     for (i = 0; i < net->count; ++i) if (best->layers[i].inputs != net->layers[i].inputs || best->layers[i].outputs != net->layers[i].outputs || (best->layers[i].gain != NULL) != (net->layers[i].gain != NULL)) return GF_DIMENSION_MISMATCH;
-    in = net->layers[0].inputs; k = net->layers[net->count-1].outputs; goal = classes ? c.best : GF_BEST_LOSS; if (classes && k < 2) return GF_DIMENSION_MISMATCH;
-    part = indices; work = part+rows; tally = work+rows; x = scratch; y = x+rows*in; first = y+rows*k; second = first+(t-2*p); fit = second+(t-2*p); TRY(gf_dense_fit_workspace(net, rows, c.batch_size, &w)); out = fit+w; values = out+k; /* values: p of prediction, then 3k */
-    TRY(classes ? gf_stratified_split(classes, rows, k, c.training_share, c.seed, part, rows, work, rows, tally, 2*k) : gf_random_split(rows, c.training_share, c.seed, part, rows, work, rows));
-    for (i = 0; i < rows; ++i) train += !part[i];
-    if (train == rows || !train) return GF_INVALID_ARGUMENT;
-    for (at = 0, last = train, i = 0; i < rows; ++i) { size_t to = part[i] ? last++ : at++; memcpy(x+to*in, inputs+i*in, in*sizeof *x); for (j = 0; j < k; ++j) y[to*k+j] = classes ? classes[i] == j : targets[i*k+j]; }
+    in = net->layers[0].inputs; k = net->layers[net->count-1].outputs; goal = classes || c.best == GF_BEST_DISTANCE ? c.best : GF_BEST_LOSS; if (classes && k < 2) return GF_DIMENSION_MISMATCH;
+    order = indices; work = order+rows; starts = work+2*rows; x = scratch; y = x+rows*in; first = y+rows*k; second = first+(t-2*p); fit = second+(t-2*p); TRY(gf_dense_fit_workspace(net, rows, c.batch_size, &w)); out = fit+w; values = out+k; cells = (uint64_t *)(void *)(values+p);
+    gf_random_init(&g, c.seed); TRY(gf_stratified_order(classes, rows, k, c.training_share, &g, order, &train, work, rows, starts, k+1)); if (train == rows || !train) return GF_INVALID_ARGUMENT;
+    for (i = 0; i < rows; ++i) { memcpy(x+i*in, inputs+order[i]*in, in*sizeof *x); for (j = 0; j < k; ++j) y[i*k+j] = classes ? classes[order[i]] == j : targets[order[i]*k+j]; }
     memset(&r, 0, sizeof r); r.best_score = -INFINITY;
-    for (try_ = 0; try_ < c.tries; ++try_) {
-        gf_optimizer o; size_t round = 0; double rate; TRY(gf_dense_initialize(net, GF_INIT_AUTO, c.seed+1+try_)); TRY(gf_optimizer_init(&o, c.optimizer, t-2*p, c.optimizer == GF_OPT_SGD ? NULL : first, c.optimizer == GF_OPT_ADAM ? second : NULL)); o.weight_decay = c.weight_decay; ++r.tries;
-        for (; (rate = c.learning_rate-(double)round*c.decay) > 1e-12; ++round) {
-            gf_fit_config f; gf_fit_report fr; double value; if (c.should_stop && c.should_stop(c.user)) { *report = r; return GF_CANCELLED; }
-            memset(&f, 0, sizeof f); f.epochs = c.epochs_per_rate; f.batch_size = c.batch_size; f.learning_rate = rate; f.dropout = c.dropout; f.seed = c.seed+1000*(try_+1)+round;
-            status = gf_dense_fit(net, x, y, train, NULL, NULL, 0, &f, &o, &fr, fit, w, tally, rows); if (status == GF_OVERFLOW) break; /* diverged: the next try starts anew */
+    for (try_ = 0; try_ < c.tries; ++try_) { /* one stream of random numbers through all of them */
+        gf_optimizer o; double rate; TRY(gf_dense_initialize_random(net, GF_INIT_AUTO, &g)); TRY(gf_optimizer_init(&o, c.optimizer, t-2*p, c.optimizer == GF_OPT_SGD ? NULL : first, c.optimizer == GF_OPT_ADAM ? second : NULL)); o.weight_decay = c.weight_decay; ++r.tries;
+        for (rate = c.learning_rate; rate > 0; rate -= c.decay) {
+            gf_fit_config f; gf_fit_report fr; double value; if (c.should_stop && c.should_stop(c.user)) { if (goal == GF_BEST_LOSS || goal == GF_BEST_DISTANCE) r.best_score = -r.best_score; *report = r; return GF_CANCELLED; }
+            memset(&f, 0, sizeof f); f.epochs = c.epochs_per_rate; f.batch_size = c.batch_size; f.learning_rate = rate; f.dropout = c.dropout;
+            status = gf_dense_fit_random(net, x, y, train, NULL, NULL, 0, &f, &o, NULL, &g, &fr, fit, w, work, rows); if (status == GF_OVERFLOW || (status == GF_OK && fr.stop == GF_FIT_DIVERGED)) break; /* the next try starts anew */
             if (status != GF_OK) return status;
-            status = score(net, x+train*in, y+train*k, rows-train, goal, values, p, out, values+p, &value); if (status == GF_OVERFLOW) break;
+            status = score(net, x+train*in, y+train*k, rows-train, goal, values, p, out, cells, &value); if (status == GF_OVERFLOW) break;
             if (status != GF_OK) return status;
             ++r.rounds; if (value > r.best_score) { r.best_score = value; r.best_try = try_; r.best_rate = rate; copy_network(net, best); }
         }
     }
-    if (goal == GF_BEST_LOSS) r.best_score = -r.best_score;
+    if (goal == GF_BEST_LOSS || goal == GF_BEST_DISTANCE) r.best_score = -r.best_score;
     *report = r; return r.rounds ? GF_OK : GF_OVERFLOW;
 }

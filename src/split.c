@@ -104,3 +104,14 @@ gf_status gf_time_fold_seconds(const double *times,const size_t *order,size_t ro
     }
     *train_begin=start; *train_end=left; *validation_begin=lo; *validation_end=hi; return GF_OK;
 }
+static size_t cut_of(size_t n, double ratio) { size_t cut = (size_t)round(ratio*(double)n); if (n >= 2) { if (!cut) cut = 1; if (cut > n-1) cut = n-1; } return cut; }
+gf_status gf_stratified_order(const size_t *classes, size_t rows, size_t k, double ratio, gf_random *random, size_t *out, size_t *first_count, size_t *order, size_t nr, size_t *starts, size_t ns) {
+    size_t i, c, first = 0, rest = 0, all = 0; if (!rows || !random || !out || !first_count || !order || !(ratio > 0 && ratio < 1) || (classes && (!k || !starts))) return GF_INVALID_ARGUMENT;
+    if (nr < rows || (classes && ns < k+1)) return GF_BUFFER_TOO_SMALL;
+    if (!classes) { gf_random_permutation(random, out, rows); *first_count = cut_of(rows, ratio); return GF_OK; }
+    for (i = 0; i < rows; ++i) if (classes[i] >= k) return GF_DIMENSION_MISMATCH;
+    gf_random_permutation(random, order, rows); memset(starts, 0, (k+1)*sizeof *starts); for (i = 0; i < rows; ++i) ++starts[classes[i]+1];
+    for (c = 0; c < k; ++c) { all += starts[c+1] ? cut_of(starts[c+1], ratio) : 0; }
+    for (c = 0; c < k; ++c) { size_t cut = starts[c+1] ? cut_of(starts[c+1], ratio) : 0, seen = 0; for (i = 0; i < rows; ++i) if (classes[order[i]] == c) { if (seen++ < cut) out[first++] = order[i]; else out[all+rest++] = order[i]; } }
+    gf_random_shuffle(random, out, first); gf_random_shuffle(random, out+all, rest); *first_count = first; return GF_OK;
+}

@@ -138,7 +138,7 @@ int command_serve(int argc, char **argv) {
     fd = socket(AF_INET, SOCK_STREAM, 0); if (fd < 0) return fail("socket: %s", strerror(errno)); setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes); if (bind(fd, (struct sockaddr *)&a, sizeof a) || listen(fd, 64)) return fail("%s: %s", addr, strerror(errno));
     if (pipe(wake)) return fail("pipe: %s", strerror(errno));
     memset(&action, 0, sizeof action); action.sa_handler = on_signal; sigaction(SIGINT, &action, NULL); sigaction(SIGTERM, &action, NULL); action.sa_handler = SIG_IGN; sigaction(SIGPIPE, &action, NULL);
-    { struct sockaddr_in real; socklen_t n = sizeof real; if (!getsockname(fd, (struct sockaddr *)&real, &n)) port = ntohs(real.sin_port); } fprintf(stderr, "serving %s on http://%s:%ld\n", path, host[0] ? host : "0.0.0.0", port);
+    { struct sockaddr_in real; socklen_t n = sizeof real; if (!getsockname(fd, (struct sockaddr *)&real, &n)) port = ntohs(real.sin_port); } { buffer line_ = {NULL,0,0}; put(&line_, "serving %s on http://%s:%ld\n", path, host[0] ? host : "0.0.0.0", port); fwrite(line_.text, 1, line_.length, stderr); free(line_.text); } /* in one piece, for scripts that wait for it */
     s.listening = fd; fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK); /* another thread may take the connection first */
     workers = need(threads, sizeof *workers); for (i = 0; i < threads; ++i) prepare(&workers[i], &s);
     for (i = 1; i < threads; ++i) { if (pthread_create(&workers[i].thread, NULL, answer_all, &workers[i])) break; ++running; }

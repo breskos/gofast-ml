@@ -5,6 +5,14 @@
 #include "gofast/records.h"
 #include "gofast/random.h"
 static size_t run(const gf_doctor_data *d, gf_finding *f) { double s[200]; size_t n; CHECK_OK(gf_doctor(d, f, 8, &n, s, 200)); CHECK(n <= 8); return n; }
+/* The engine of the reference: the same winner, weight by weight. */
+static void engine(void) {
+    enum { R = 90 }; static const gf_best goals[] = {GF_BEST_CLASS_ACCURACY, GF_BEST_BALANCED_ACCURACY, GF_BEST_F1, GF_BEST_ACCURACY, GF_BEST_DISTANCE, GF_BEST_DISTANCE}; fixture f = fixture_open("tests/fixtures/engine.txt"); const double *x = fixture_get(&f, "x", R*3); size_t *classes = fixture_indices(&f, "classes", R), i, nd, ni; char key[40];
+    for (i = 0; i < 6; ++i) { size_t k = i == 5 ? 1 : 3, *index; double v[60], w[60], *s, worst = 0; const double *want; gf_dense_layer a[2], b[2]; gf_dense_network net, best; gf_restart_config c; gf_restart_report r; memset(a, 0, sizeof a); a[0].inputs = 3; a[0].outputs = a[1].inputs = 5; a[1].outputs = k; a[0].activation = GF_SIGMOID; a[1].activation = i == 5 ? GF_LINEAR : GF_SIGMOID; a[0].weights = v; a[0].biases = v+15; a[1].weights = v+20; a[1].biases = v+20+5*k; memcpy(b, a, sizeof b); b[0].weights = w; b[0].biases = w+15; b[1].weights = w+20; b[1].biases = w+20+5*k; net.layers = a; best.layers = b; net.count = best.count = 2;
+        memset(&c, 0, sizeof c); c.tries = 2; c.epochs_per_rate = 6; c.learning_rate = i%2 ? .05 : .4; c.decay = i%2 ? .02 : .1; c.batch_size = i%2 ? 8 : 1; c.optimizer = i%2 ? GF_OPT_ADAM : GF_OPT_SGD; c.weight_decay = .001; c.seed = 21+i; c.best = goals[i]; CHECK_OK(gf_restart_workspace(&net, R, &c, &nd, &ni)); s = malloc(nd*sizeof *s); index = malloc(ni*sizeof *index); CHECK(s && index); CHECK_OK(gf_restart_fit(&net, &best, x, i == 5 ? fixture_get(&f, "y", R) : NULL, i == 5 ? NULL : classes, R, &c, &r, s, nd, index, ni)); free(s); free(index);
+        snprintf(key, sizeof key, "run%lu.parameters", (unsigned long)i); want = fixture_get(&f, key, 20+6*k); for (nd = 0; nd < 20+6*k; ++nd) worst = fmax(worst, fabs(w[nd]-want[nd])); printf("engine %lu: %lu rounds, largest difference %.1e\n", (unsigned long)i, (unsigned long)r.rounds, worst); CHECK(worst < 1e-9); snprintf(key, sizeof key, "run%lu.score", (unsigned long)i); CHECK_NEAR(r.best_score, *fixture_get(&f, key, 1), 1e-9); }
+    free(classes); fixture_close(&f);
+}
 int main(void) {
     enum { R = 200 }; static double x[R*3], y[R*2]; static size_t classes[R]; double w1[12], b1[4], w2[8], b2[2], bw1[12], bb1[4], bw2[8], bb2[2]; gf_dense_layer l[2], bl[2]; gf_dense_network net, best; gf_finding f[8]; gf_doctor_data d; size_t i, n; gf_random g;
     static const double calm[] = {1,.8,.6,.5,.45,.43}, wild[] = {1,.4,1.2,.3,1.1,.9}, flat[] = {1,.999,.998,.9985,.999}, blown[] = {1,2,INFINITY}, over_t[] = {1,.6,.4,.3,.2,.1,.05}, over_v[] = {1,.7,.5,.6,.8,.9,1.1};
@@ -26,5 +34,5 @@ int main(void) {
       { double raw[3] = {1, 2.5, 1}, want[2]; CHECK_OK(gf_dense_predict(&net, raw, 3, want, 2, scratch, 2000)); CHECK_ALL_NEAR(scores, want, 2, 1e-6); }
       CHECK_OK(gf_records_size(&m, &bytes)); CHECK(bytes < sizeof file); CHECK_OK(gf_records_write(&m, file, sizeof file, &bytes)); CHECK_OK(gf_records_open(file, bytes, &need)); CHECK(need <= sizeof back); CHECK_OK(gf_records_read(file, bytes, back, sizeof back, &again)); CHECK_OK(gf_records_predict(&again, NULL, cells, 4, s2, 2, &q, scratch, 2000, text, 400)); CHECK(!memcmp(scores, s2, sizeof scores));
       CHECK_OK(gf_records_explain(&again, NULL, cells, 4, 1, &e, phi, 3, scratch, 2000, text, 400)); CHECK_NEAR(e.base+phi[0]+phi[1]+phi[2], scores[1], 1e-12); }
-    puts("doctor tests passed"); return 0;
+    engine(); puts("doctor tests passed"); return 0;
 }

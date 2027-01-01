@@ -40,15 +40,20 @@ const char *gf_finding_hint(gf_finding_kind kind);
 
 /* Repeated training from new weights: every try goes through falling learning
  * rates, epochs_per_rate epochs each, and the best network on a validation
- * part is kept, whichever try and rate it came from. */
-typedef enum { GF_BEST_ACCURACY, GF_BEST_BALANCED_ACCURACY, GF_BEST_F1, GF_BEST_LOSS } gf_best;
+ * part is kept, whichever try and rate it came from. Equal to the engine of the
+ * reference for the same seed. */
+/* ACCURACY is the share of correct rows, CLASS_ACCURACY the mean over the
+ * classes of one against all others; BALANCED_ACCURACY and F1 are means over
+ * the classes too. DISTANCE is the sum of half squared errors of the outputs,
+ * and LOSS the mean loss. */
+typedef enum { GF_BEST_ACCURACY, GF_BEST_BALANCED_ACCURACY, GF_BEST_F1, GF_BEST_LOSS, GF_BEST_CLASS_ACCURACY, GF_BEST_DISTANCE } gf_best;
 typedef struct {
     size_t tries, epochs_per_rate, batch_size;  /* (1, 100, 1) */
     double learning_rate, decay;                /* (0.4, 0.005): rate, rate-decay, ... while positive */
     double training_share;                      /* (0.7) */
     double weight_decay, dropout;
     gf_optimizer_kind optimizer;                /* (SGD) */
-    gf_best best;                               /* values always use the loss */
+    gf_best best;                               /* values: DISTANCE, or else the loss */
     uint64_t seed;
     int (*should_stop)(void *user); void *user;
 } gf_restart_config;

@@ -168,17 +168,22 @@ static int command_predict(int argc, char **argv) {
     status = out ? write_all(out, b.text, b.length) : fwrite(b.text, 1, b.length, stdout) == b.length ? 0 : fail("cannot write the predictions"); free(b.text); free_predictions(&s); free(cells); free(past); free_table(&t); free_table(&h); free(f.memory); return status;
 }
 static int command_explain(int argc, char **argv) {
-    const char *paths[2]; size_t top = 0, size, i, j, n, nt; const option o[] = {{"top",'z',&top,"show only the largest contributions"}}; model_file f; const gf_records_model *m = &f.model; json_records r; char *data; double *scratch, *phi, *scores; int status = parse_args(argc, argv, o, COUNT(o), "explain <model.gf> <record.json> [options]", paths, 2); if (status) return status == -2 ? 0 : 2;
+    const char *paths[2]; size_t top = 0, size, i, j, n, nt; int as_json = 0; buffer b = {NULL,0,0}; const option o[] = {{"top",'z',&top,"show only the largest contributions"},{"json",'b',&as_json,"write JSON instead of a table"}}; model_file f; const gf_records_model *m = &f.model; json_records r; char *data; double *scratch, *phi, *scores; int status = parse_args(argc, argv, o, COUNT(o), "explain <model.gf> <record.json> [options]", paths, 2); if (status) return status == -2 ? 0 : 2;
     if (read_model(paths[0], &f) || !(data = read_all(paths[1], &size))) return 2;
     if (!parse_records(data, size, m, &r)) return fail("%s: %s", paths[1], r.error);
     scratch = scratch_for(m, &n); phi = need(m->group_count, sizeof *phi); scores = need(m->label_count+1, sizeof *scores);
     for (i = 0; i < r.rows; ++i) { const gf_text_span *c = r.cells+i*m->field_count; gf_records_prediction p; gf_auto_explanation e; char *text; double most = 0, rest = 0; size_t shown = 0; nt = gf_records_text_scratch(c, m->field_count); text = need(nt, 1); if (gf_records_predict(m, NULL, c, m->field_count, scores, m->label_count ? m->label_count : 1, &p, scratch, n, text, nt) != GF_OK || gf_records_explain(m, NULL, c, m->field_count, p.class_index, &e, phi, m->group_count, scratch, n, text, nt) != GF_OK) return fail("record %zu does not fit the model", i+1);
+        if (as_json) { /* an object per record, in a list */
+            put(&b, "%s{", i ? ",\n " : "["); if (m->label_count) { put(&b, "\"label\": "); put_json(&b, p.label.data, p.label.length); put(&b, ", "); } put(&b, "\"value\": %.10g, \"base\": %.10g, \"exact\": %s, \"contributions\": [", e.value, e.base, e.exact ? "true" : "false");
+            for (;;) { size_t best = SIZE_MAX; char name[200]; for (j = 0; j < m->group_count; ++j) if (!isnan(phi[j]) && (best == SIZE_MAX || fabs(phi[j]) > fabs(phi[best]))) best = j; if (best == SIZE_MAX || (top && shown == top)) break; gf_records_group_name(m, best, name, sizeof name); put(&b, "%s{\"column\": ", shown++ ? ", " : ""); put_json(&b, name, strlen(name)); put(&b, ", \"value\": %.10g}", phi[best]); phi[best] = NAN; }
+            put(&b, "]}"); free(text); continue; }
         if (m->label_count) { say(p.label); printf(": probability"); } else { say(m->names[m->target]); printf(": value"); }
         printf(" %.6g = base %.6g + contributions%s\n\n  %-28s contribution\n", e.value, e.base, e.exact ? " (exact)" : " (from 64 orders of the columns)", "column"); for (j = 0; j < m->group_count; ++j) most = fmax(most, fabs(phi[j]));
         for (;;) { size_t best = SIZE_MAX, bar; char name[80]; for (j = 0; j < m->group_count; ++j) if (!isnan(phi[j]) && (best == SIZE_MAX || fabs(phi[j]) > fabs(phi[best]))) best = j; if (best == SIZE_MAX) break; if (top && shown == top) { rest += phi[best]; phi[best] = NAN; continue; } ++shown; gf_records_group_name(m, best, name, sizeof name); printf("  %-28s %+-12.4g ", name, phi[best]); for (bar = most > 0 ? (size_t)(20*fabs(phi[best])/most+.5) : 0; bar; --bar) putchar(phi[best] > 0 ? '+' : '-'); putchar('\n'); phi[best] = NAN; }
         if (top && m->group_count > top) printf("  %-28s %+.4g\n", "all others", rest);
         putchar('\n'); free(text); }
-    free(scratch); free(phi); free(scores); free(data); free(r.cells); free(r.text); free(f.memory); return 0;
+    if (as_json) printf("%s]\n", b.text ? b.text : "[");
+    free(b.text); free(scratch); free(phi); free(scores); free(data); free(r.cells); free(r.text); free(f.memory); return 0;
 }
 static int command_export(int argc, char **argv) {
     const char *path, *out = "model.onnx"; const option o[] = {{"out",'s',&out,"file to write (model.onnx)"}}; model_file f; const gf_records_model *m = &f.model; void *memory, *file; size_t bytes, size = 0, i, j, categories = 0; gf_status status; int s = parse_args(argc, argv, o, 1, "export <model.gf> [options]", &path, 1); if (s) return s == -2 ? 0 : 2;

@@ -19,7 +19,7 @@ has out "left out: order (every value is different, like an ID)"; has out "time 
 "$gofast" evaluate orders.gf orders.csv -comma ';' -report eval.html >out; has out "accuracy"; has eval.html "Confusion matrix"
 "$gofast" predict orders.gf orders.csv -comma ';' -keep=false >out; has out "prediction;p_late;p_on time"; [ "$(wc -l <out)" -eq 701 ] || fail "wrong number of predictions"
 echo '[{"ordered": "14.03.2026 23:10", "packing": "35 min", "price": "\u20ac 12,50", "discount": "5 %", "express": "nein", "weight": "16,2 kg"}, {}]' >r.json
-"$gofast" explain orders.gf r.json -top 2 >out; has out "contribution"; has out "all others"
+"$gofast" explain orders.gf r.json -top 2 >out; has out "contribution"; has out "all others"; "$gofast" explain orders.gf r.json -json -top 2 >out; has out '"contributions": [{"column": '
 refuses "ONNX has no place for the column" export orders.gf
 
 "$gofast" try spirals -rows 600 -save spirals.csv -out all.gf -learners linear -quick -trials 0 >out 2>&1
@@ -75,7 +75,7 @@ echo '{"packing": "yesterday"}' >bad.json; refuses "does not fit" explain orders
 refuses "cannot be read" import orders.csv
 
 command -v curl >/dev/null || { echo "command tests passed (server not tested: no curl)"; exit 0; }
-start() { "$gofast" serve "$@" -addr 127.0.0.1:0 2>log & server=$!; i=0; while ! grep -q serving log; do i=$((i+1)); [ $i -lt 100 ] || { cat log >&2; fail "the server does not start"; }; sleep 0.1; done; url=$(sed -n 's/.*\(http:.*\)/\1/p' log); }
+start() { "$gofast" serve "$@" -addr 127.0.0.1:0 2>log & server=$!; i=0; while ! grep -q "serving .*http://.*:[0-9]" log; do i=$((i+1)); [ $i -lt 100 ] || { cat log >&2; fail "the server does not start"; }; sleep 0.1; done; url=$(sed -n 's/.*\(http:.*\)/\1/p' log); }
 stop() { kill -TERM "$server"; wait "$server"; server=; has log "stopped"; }
 start net.gf -learn -save live.gf -state state.bin -anomaly 0.05
 curl -s "$url/health" >out; has out '"ok"'

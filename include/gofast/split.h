@@ -2,6 +2,7 @@
 #ifndef GOFAST_SPLIT_H
 #define GOFAST_SPLIT_H
 #include "gofast/gofast.h"
+#include "gofast/random.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -20,6 +21,13 @@ gf_status gf_stratified_kfold(const size_t *classes, size_t rows, size_t class_c
 gf_status gf_stratified_split(const size_t *classes, size_t rows, size_t class_count,
                               double ratio, uint64_t seed, size_t *output, size_t output_count,
                               size_t *row_scratch, size_t row_count,
+                              size_t *class_scratch, size_t class_scratch_count);
+/* The rows of the first part and then those of the second, each in random order
+ * across the classes, with the stream of the caller, which goes on from there.
+ * classes may be NULL for one group. order has rows entries, class_scratch
+ * class_count+1, and first_count receives the size of the first part. */
+gf_status gf_stratified_order(const size_t *classes, size_t rows, size_t class_count, double ratio, gf_random *random,
+                              size_t *output, size_t *first_count, size_t *order, size_t row_count,
                               size_t *class_scratch, size_t class_scratch_count);
 /* Seeded unstratified assignments; output and scratch each have rows entries
  * and must be distinct. Partition 0 receives the requested split ratio,
