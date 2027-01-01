@@ -14,7 +14,7 @@ API exists, without evidence that it behaves like the reference.
 | Linear, logistic, k-means, PCA | Verified | |
 | Metrics, calibration, thresholds, losses, printed tables | Verified | |
 | Boosted trees: training, inference, importance, TreeSHAP | Verified for numeric, categorical, missing, monotone, quantile, sampled and early-stopped training; the same trees with any number of threads | |
-| Dense networks: initialization, SGD, momentum, Adam, layer norm, dropout, custom losses, gradients | Verified over complete training runs | Several threads inside one training |
+| Dense networks: initialization, SGD, momentum, Adam, layer norm, dropout, custom losses, gradients | Verified over complete training runs; the same bits with any number of threads | |
 | Batch normalization and renormalization | Verified over steps, complete training runs, prediction and folding | |
 | Splits, searches for linear models, trees and networks, repeated training, permutation importance, half-space trees | Verified, detectors with saved state | |
 | GLN1 inference and export | Tested with two reference files | |
@@ -27,21 +27,21 @@ API exists, without evidence that it behaves like the reference.
 | Automatic model choice, voting and stacking | Tested on data with a known structure, not against reference data: folds and holdouts are its own | |
 | Models on raw records: detection, encodings, lags, explanations, files, settings of the learners, features from the past of any column | Tested on generated data of every common kind | |
 | Training doctor | Tested | |
-| Time series, intervals | Tested against the definition and for coverage of the interval | Reference tests |
+| Time series, intervals from errors and learned ones | Tested against the definition, for the share of targets inside and for a width that follows the noise | Reference tests |
 | Schema, pipeline, raw models of all seven kinds with files | Tested end to end with every kind of column | |
 | JSON persistence | Tested with 47000 damaged documents | |
-| ONNX | Export and import tested by round trips, by files in the form of other converters and with 40000 damaged files; 38 exported models run in ONNX Runtime | |
+| ONNX | Export and import tested by round trips, by files in the form of other converters and with 40000 damaged files; 39 exported models run in ONNX Runtime | |
 | Command line, HTTP server, reports, stream comparison | Tested end to end (`make check-cli`), the server and the searches also with a race detector | |
 
 ## Quality gates
 
 | Gate | Result |
 | --- | --- |
-| `make test`, 38 programs, Apple Clang on arm64 | Passes |
+| `make test`, 39 programs, Apple Clang on arm64 | Passes |
 | `make sanitize` (address and undefined behavior) | Passes |
 | `make HOSTED=0` | Builds |
 | `make check-cli` | Passes, also with sanitizers |
-| `make coverage` | 99.42% of the lines; 99% required |
+| `make coverage` | 99.25% of the lines; 99% required |
 | GCC, Linux and CMake builds, ONNX Runtime, emulated Cortex-M4F | In CI |
 | Damaged input | Every reader, with random damage below valid checksums; no coverage-guided fuzzing |
 | Real devices | Not done; code size with `make embedded-size`, an emulated board with `make device` |
@@ -65,6 +65,9 @@ are for one thread. Searches train folds at the same time: `gofast try orders
 -rows 2000 -quick` takes 1.35 s with one thread and 0.51 s with four. Trees
 share out features and rows, which pays from about 10000 rows: 200000 rows of
 30 features take 1.36 s and 0.92 s, next to other load on the machine.
+A network shares out the rows and neurons of every step: an epoch of 4000 rows
+through 100-256-256-3 takes 175 ms and 51 ms in batches of 128, and 183 ms and
+85 ms in batches of 32. Small networks with small batches gain little.
 
 ## Build profiles
 

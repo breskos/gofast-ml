@@ -49,4 +49,4 @@ Scaling is folded into the learner. A tree threshold becomes the largest double 
 
 Names in the metadata are read as listed above; text of other tools under the same keys that is no fitting list is left alone. `gofast import -names a,b,c -labels x,y -target z` supplies or replaces them. Not read: tensors in other files.
 
-`make onnx-models` writes a file for every kind of model, 38 in all, and `tools/onnxruntime/check.py` runs them in ONNX Runtime and compares probabilities, labels and names; CI does both. The tests read exported files back, and read files that are built byte by byte in the form of other converters.
+`make onnx-models` writes a file for every kind of model, 39 in all, and `tools/onnxruntime/check.py` runs them in ONNX Runtime and compares probabilities, labels and names; CI does both. The tests read exported files back, and read files that are built byte by byte in the form of other converters.

@@ -25,6 +25,11 @@ The first version, in development, on the way to the feature set of gopher-learn
 - **More scores to search by:** macro F1, macro AUC and Brier score, and a limit for the training time.
 - **Searches over grids, `gofast/grid.h`:** settings of trees, networks and linear models, with the folds and results of the reference.
 - **Several threads:** searches, grids and trees take threads of the caller through `gofast/parallel.h`; `gofast/threads.h` is a pool of POSIX threads. The results do not depend on their number.
+- **Several threads inside one network training:** `gf_fit_config.parallel`, also for other losses and batch normalization, and `gf_dense_train_parallel` for single steps. Every bit equals that of one thread. `gf_fit_workspace` is the scratch for it.
+- **Learned intervals:** `config.interval` of `gf_auto_fit` lets trees and networks learn the quantiles, so that an interval is wide where the data is uncertain; it is used if it holds the wanted share of targets on other folds. `gf_auto_predict_interval` predicts with either kind, and the command has `-interval-from model`.
+- **Scaling and early stopping as settings:** inputs of networks by mean and variance, by range or as they are; the share of rows held out, the patience, or training on all rows.
+- **Weights of the rows in `gf_grid_search`,** equal to the reference.
+- **Dropout with regression losses,** and interval losses with an absolute or Huber loss for the value.
 - **Printed tables, `gofast/text.h`:** confusion matrix, metrics of a class and the layers of a network.
 - **Reports with the losses of every epoch, the layers of the network and the findings of the doctor.**
 - **Training doctor and repeated training, `gofast/doctor.h`.**
@@ -35,6 +40,7 @@ The first version, in development, on the way to the feature set of gopher-learn
 
 ### Changed
 - **The ONNX writers take names** as a new argument, which may be NULL. Classifiers have the outputs `probabilities` and `label`, values `value`; `gf_onnx_auto_write` needs no memory anymore, and a full buffer reports the bytes needed.
+- **`gf_fit_config` has a new last field,** `parallel`, and `gf_regression_fit` needs more scratch: every row of a batch is kept. Ask `gf_regression_fit_workspace` as before, or `gf_fit_workspace` with threads.
 - **The balanced accuracy of a search** is the mean of recall and specificity over the classes, as in `evaluation.h`.
 - **`gf_restart_fit`** draws all random numbers from one stream and equals the engine of the reference.
 - **`gofast serve` answers several requests at the same time** and keeps snapshots of versions.
@@ -60,4 +66,4 @@ The first version, in development, on the way to the feature set of gopher-learn
 - **The binary files for linear and logistic raw models and the JSON for numeric raw models;** the new file covers every kind.
 
 ### Tests
-- Line coverage is 99.42 % (from 17.51 %): column kinds and values, online networks, 19 configurations of boosted trees, 13 training runs of networks, classic models, calibration, metrics, losses, searches over grids, repeated training, anomaly detection, online trees, the service, automatic choice, ONNX files and damaged input. `make check-cli` runs the command end to end.
+- Line coverage is 99.25 % (from 17.51 %): column kinds and values, online networks, 19 configurations of boosted trees, 13 training runs of networks, classic models, calibration, metrics, losses, searches over grids, repeated training, anomaly detection, online trees, the service, automatic choice, ONNX files and damaged input. `make check-cli` runs the command end to end.

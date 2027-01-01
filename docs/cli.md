@@ -52,12 +52,15 @@ gofast serve orders.gf
 
 | Learner | Settings |
 | --- | --- |
-| network | `-hidden 64x32`, `-epochs`, `-batch`, `-rate`, `-activation tanh`, `relu` or `sigmoid`, `-dropout`, `-layer-norm true`, `-decay`, `-loss squared`, `absolute` or `huber=1.5` |
-| trees | `-trees`, `-depth`, `-rate`, `-min-leaf`, `-subsample`, `-l2`, `-loss squared` or `absolute`, `-gaps trees` and `-categories trees`, which leave missing values and categories to the trees |
+| network | `-hidden 64x32`, `-epochs`, `-batch`, `-rate`, `-activation tanh`, `relu` or `sigmoid`, `-dropout`, `-layer-norm true`, `-decay`, `-loss squared`, `absolute` or `huber=1.5`, `-scale standardize`, `min-max` or `none`, `-validation`, `-patience` |
+| trees | `-trees`, `-depth`, `-rate`, `-min-leaf`, `-subsample`, `-l2`, `-loss squared` or `absolute`, `-validation`, `-patience`, `-gaps trees` and `-categories trees`, which leave missing values and categories to the trees |
 | linear | `-l2` |
+
+`-validation 0.25` holds out a quarter of the training rows to stop early, by class or the latest in time, instead of 15 %; with 0 all rows train. `-patience` is the number of epochs (10) or rounds (20) without progress.
 
 For `train` and `auto`:
 
+- `-interval 0.9` sets the probability of the interval of a regression (0.8). By default it comes from the errors on other folds and is equally wide for every row. With `-interval-from model` trees and networks learn the two quantiles, so the interval is wide where the data is uncertain. If the learned interval is more than ten points off the share it should hold, or breaks a limit, the errors are used, and the output says so. Trees on few rows or with little noise often hold too little.
 - `-candidates "linear; trees depth=3 trees=100; network hidden=64x32"` replaces the built-in candidates, and `-ensemble voting` or `stacking` combines all of them (`vote=2` weighs one).
 - `-monotone income=+1,debt=-1` keeps the prediction rising or falling with a column; only trees compete then.
 - `-class-weights fraud=20` weighs the rows of a class.

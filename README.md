@@ -29,11 +29,11 @@ Tested on data with a known structure and by round trips, without reference resu
 - Your own settings instead: sizes, losses, monotone columns, class weights, candidates and ensembles by hand, and lags, windows and differences of any column
 - Online forests on raw records: trained on a file, they go on learning record by record, in a program or behind the HTTP server
 - Shapley values for any chosen model, and files that hold a model of any kind with its whole preprocessing
-- Time series features, forecasts that feed themselves, and quantile intervals
+- Time series features, forecasts that feed themselves, and intervals from errors or learned as quantiles
 - CSV and LIBSVM loaders, encoders with Unicode, and JSON files for networks, trees, classic models, scalers and optimizers, read with tens of thousands of damaged documents
 - ONNX: export of single learners and chosen models with their calibration, threshold and the names of columns, classes and categories, import of tabular models in the form that converters for PyTorch, scikit-learn, LightGBM and XGBoost write; every kind of exported model is run in ONNX Runtime
 - A training doctor for networks
-- Searches, trees and the HTTP server on several threads, with the same result for any number of them
+- Searches, trees, networks and the HTTP server on several threads, with the same result for any number of them
 - The [`gofast` command](docs/cli.md): automatic choice, training, evaluation, prediction and explanations on CSV files, an HTTP server that can keep learning, a stream comparison and HTML reports
 
 ## Install

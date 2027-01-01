@@ -50,6 +50,14 @@ refuses "cannot be exported" export forest.gf
 "$gofast" auto spirals.csv -target arm -metric macro-auc -max-train 1m -class-weights a=2,b=1 -calibration platt -learners linear,trees -quick -trials 0 -out own.gf >out 2>&1; has out "macro AUC"; has out "calibration: log loss"
 "$gofast" train meter.csv -target load -time timestamp -lags load=1,24 -diffs load=1 -windows load=max:24h,mean:6 -learner linear -out own.gf >out 2>&1; has out "chose"; echo '{"timestamp": 1770825600}' >one.json; "$gofast" explain own.gf one.json >out; has out "load lag 24"; has out "load max 1d"; has out "load change 1"
 "$gofast" predict own.gf meter.csv -history meter.csv -keep=false >out; has out "prediction"
+awk 'BEGIN { srand(5); print "a,b,y"; for (i = 0; i < 900; ++i) { a = rand(); b = rand(); printf "%.4f,%.4f,%.4f\n", a, b, 3*a+(b > 0.5 ? 2 : 0.4)*(rand()+rand()+rand()-1.5) } }' >noisy.csv # wide where b is large
+for n in 1 3; do "$gofast" train noisy.csv -target y -learner trees -trees 60 -depth 3 -validation 0.25 -patience 5 -interval 0.8 -interval-from model -threads $n -report own.html -out own$n.gf >out 2>&1; has out "learned by the model"; done
+cmp own1.gf own3.gf; "$gofast" predict own1.gf noisy.csv >out; has out "high"; "$gofast" export own1.gf >out; has out "onnx"
+"$gofast" predict own1.gf noisy.csv -out own.csv; awk -F, 'NR > 1 { w = $(NF)-$(NF-1); if ($2 > 0.5) { wide += w; ++m } else { narrow += w; ++n } } END { exit !(wide/m > 1.8*narrow/n) }' own.csv
+"$gofast" train paint.csv -target price -learner network -scale min-max -validation 0 -epochs 20 -interval-from model -threads 3 -out own.gf >out 2>&1; has out "chose network"; "$gofast" train paint.csv -target price -learner network -scale min-max -validation 0 -epochs 20 -interval-from model -threads 1 -out same.gf >out 2>&1; cmp own.gf same.gf
+refuses "unknown scale" train paint.csv -target price -learner network -scale log
+refuses "needs a share of the rows" train paint.csv -target price -learner network -validation 1
+refuses "errors or model" train paint.csv -target price -interval-from data
 refuses "needs sizes such as" train paint.csv -target price -learner network -hidden big
 refuses "is a setting of train" auto paint.csv -target price -depth 3
 refuses "unknown setting" auto paint.csv -target price -candidates "trees height=3"

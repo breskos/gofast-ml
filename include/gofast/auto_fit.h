@@ -175,6 +175,7 @@ typedef struct {
      * other folds. It is adopted if the share is within 0.1 of the wanted one. */
     int has_interval; double interval_coverage, interval_width;
     int interval_learned;             /* by the model, see gf_auto_interval */
+    double learned_coverage, learned_width; /* of a learned one, also if it is not used; else 0 */
 } gf_auto_fit_report;
 typedef struct {
     gf_auto_learner learner; int native; size_t inputs, width;

@@ -509,11 +509,11 @@ static gf_status learn_interval(search *s, gf_auto_fit_report *r, size_t size, d
     if (status == GF_BUFFER_TOO_SMALL) return status;
     if (status != GF_OK) { a->low = 0; a->high = high; return GF_OK; }
     n = tested_rows(s, rows); for (i = 0; i < n; ++i) { double y = s->d->targets[rows[i]], lo = s->low[rows[i]], hi = s->high[rows[i]]; inside += y >= lo && y <= hi; width += hi-lo; }
-    a->high = high; held = (double)inside/(double)n;
+    a->high = high; held = (double)inside/(double)n; r->learned_coverage = held; r->learned_width = width/(double)n;
     if (fabs(held-(c->interval_high-c->interval_low)) > .1 || (c->max_model_bytes && one.measured.model_bytes > c->max_model_bytes) || (c->max_latency_seconds > 0 && one.measured.latency_seconds > c->max_latency_seconds) || (c->max_training_seconds > 0 && one.measured.training_seconds > c->max_training_seconds) ||
         (r->results[w].learner == GF_AUTO_NETWORK && !better(r, one.measured.mean, won->mean) && fabs(one.measured.mean-won->mean) > won->standard_deviation)) return GF_OK;
     won->model_bytes = one.measured.model_bytes; won->latency_seconds = one.measured.latency_seconds; if (c->clock) won->training_seconds = one.measured.training_seconds;
-    r->interval_coverage = held; r->interval_width = width/(double)n; r->has_interval = r->interval_learned = 1; return GF_OK;
+    r->interval_coverage = held; r->interval_width = r->learned_width; r->has_interval = r->interval_learned = 1; return GF_OK;
 }
 static int share(double v) { return v >= 0 && v <= 1; }
 static int valid_settings(const gf_auto_settings *s, const gf_auto_data *d) {

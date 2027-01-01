@@ -15,7 +15,7 @@ Sizes are unsigned 64-bit numbers, flags and enumerations one byte, node fields 
 | network | number of layers; per layer outputs, activation, normalization flag, gain and shift, weights, biases |
 | forest | settings, counters, random stream; per member its errors, tree, background tree and drift detectors ([details](model-files.md)) |
 | with several members | stacking flag, then the weights of the vote or the coefficients of the stack |
-| end | calibration, threshold, interval |
+| end | calibration, threshold, interval (0 none, 1 from errors, 2 learned) with its two offsets; then, for trees with a learned interval, the trees of the low and the high quantile. A network with one has three outputs: value, low, high |
 
 ## `GFRECS1\n`
 
