@@ -7,7 +7,7 @@ static int number_of(const char *text, double *v) { char *end; *v = strtod(text,
 static int count_of(const char *text, size_t *n) { double v; if (!number_of(text, &v) || v < 1 || v != floor(v) || v > 1e9) return 0; *n = (size_t)v; return 1; }
 static int word_of(const char *text, const char *const *words, int *which) { for (*which = 0; words[*which]; ++*which) if (!strcmp(words[*which], text)) return 1; return 0; }
 int set_setting(gf_auto_settings *s, const char *key, const char *value) {
-    static const char *const places[] = {"encoders", "median", "trees", NULL}, *const activations[] = {"tanh", "relu", "sigmoid", NULL}, *const switches[] = {"false", "true", NULL}; int which, ok; double v;
+    static const char *const places[] = {"encoders", "median", "trees", NULL}, *const activations[] = {"tanh", "relu", "sigmoid", NULL}, *const switches[] = {"false", "true", NULL}; int which, ok; double v = 0;
     struct { const char *name; size_t *to; } counts[6]; struct { const char *name; double *to; } reals[7]; size_t i; 
     counts[0].name = "trees"; counts[0].to = &s->rounds; counts[1].name = "depth"; counts[1].to = &s->depth; counts[2].name = "min-leaf"; counts[2].to = &s->min_leaf; counts[3].name = "epochs"; counts[3].to = &s->epochs; counts[4].name = "batch"; counts[4].to = &s->batch_size; counts[5].name = NULL;
     reals[0].name = "rate"; reals[0].to = &s->learning_rate; reals[1].name = "l2"; reals[1].to = &s->l2; reals[2].name = "subsample"; reals[2].to = &s->subsample; reals[3].name = "columns"; reals[3].to = &s->column_sample; reals[4].name = "dropout"; reals[4].to = &s->dropout; reals[5].name = "decay"; reals[5].to = &s->weight_decay; reals[6].name = "vote"; reals[6].to = &s->vote;
