@@ -9,7 +9,7 @@ typedef struct { const unsigned char *p; size_t n; } bytes_t;
 typedef struct { bytes_t in; size_t at; unsigned field, wire; uint64_t number; bytes_t data; } reader;
 typedef struct { bytes_t node; size_t output; } step;
 typedef struct {
-    arena a; bytes_t graph; gf_onnx_report *report; size_t width;
+    arena a; bytes_t file, graph; gf_onnx_report *report; size_t width;
     double *scale, *shift; int scaled;           /* pending on the inputs of the next learner */
     gf_dense_layer *layers; size_t count; int activated;
     int trees, link, binary, probabilities;      /* link: 0 none, 1 sigmoid, 2 softmax */
@@ -69,18 +69,22 @@ static int constant(const context *c, bytes_t name, bytes_t *tensor) {
     }
     return 0;
 }
-static gf_status tensor(context *c, bytes_t node, size_t index, double **values, size_t *count, size_t dims[2]) {
-    arena *a = &c->a; bytes_t name, t, rawdata; int64_t d[8]; size_t n, i, total = 1, elements, size; uint64_t type;
-    if (!input_name(node, index, &name) || !constant(c, name, &t)) return refuse(c, "an input has to be a constant", op_of(node));
-    n = numbers(t, 1, 0, NULL, NULL); if (n > 8) return refuse(c, "a constant has too many dimensions", op_of(node));
+/* The numbers of a tensor; its last two dimensions are in dims. */
+static gf_status tensor_values(context *c, bytes_t t, bytes_t op, int missing, double **values, size_t *count, size_t dims[2]) {
+    arena *a = &c->a; bytes_t rawdata; int64_t d[8]; size_t n, i, total = 1, elements, size; uint64_t type;
+    n = numbers(t, 1, 0, NULL, NULL); if (n > 8) return refuse(c, "a constant has too many dimensions", op);
     numbers(t, 1, 0, NULL, d); dims[0] = dims[1] = 1;
-    for (i = 0; i < n; ++i) { if (d[i] < 1 || (uint64_t)d[i] > SIZE_MAX/16/total) return refuse(c, "a constant has an invalid shape", op_of(node)); total *= (size_t)d[i]; if (d[i] > 1 || i+2 >= n) { if (i+2 == n) dims[0] = (size_t)d[i]; else if (i+1 == n) dims[1] = (size_t)d[i]; else if (d[i] > 1) return refuse(c, "a constant has more than two dimensions", op_of(node)); } }
-    type = number(t, 2, 0); if (type != 1 && type != 11) return refuse(c, "a constant is not float or double", op_of(node));
-    if (number(t, 14, 0)) return refuse(c, "the weights are in another file", op_of(node));
-    size = type == 1 ? 4 : 8; if (find(t, 9, 0, &rawdata)) { elements = rawdata.n/size; if (elements != total || rawdata.n%size) return refuse(c, "a constant has the wrong size", op_of(node)); TOP(*values, total); for (i = 0; i < total; ++i) (*values)[i] = little(rawdata.p+i*size, size); }
-    else { elements = numbers(t, type == 1 ? 4 : 10, size, NULL, NULL); if (elements != total) return refuse(c, "a constant has the wrong size", op_of(node)); TOP(*values, total); numbers(t, type == 1 ? 4 : 10, size, *values, NULL); }
-    for (i = 0; i < total; ++i) if (!isfinite((*values)[i])) return refuse(c, "a weight is not finite", op_of(node));
+    for (i = 0; i < n; ++i) { if (d[i] < 1 || (uint64_t)d[i] > SIZE_MAX/16/total) return refuse(c, "a constant has an invalid shape", op); total *= (size_t)d[i]; if (d[i] > 1 || i+2 >= n) { if (i+2 == n) dims[0] = (size_t)d[i]; else if (i+1 == n) dims[1] = (size_t)d[i]; else if (d[i] > 1) return refuse(c, "a constant has more than two dimensions", op); } }
+    type = number(t, 2, 0); if (type != 1 && type != 11) return refuse(c, "a constant is not float or double", op);
+    if (number(t, 14, 0)) return refuse(c, "the weights are in another file", op);
+    size = type == 1 ? 4 : 8; if (find(t, 9, 0, &rawdata)) { elements = rawdata.n/size; if (elements != total || rawdata.n%size) return refuse(c, "a constant has the wrong size", op); TOP(*values, total); for (i = 0; i < total; ++i) (*values)[i] = little(rawdata.p+i*size, size); }
+    else { elements = numbers(t, type == 1 ? 4 : 10, size, NULL, NULL); if (elements != total) return refuse(c, "a constant has the wrong size", op); TOP(*values, total); numbers(t, type == 1 ? 4 : 10, size, *values, NULL); }
+    for (i = 0; i < total; ++i) if (!isfinite((*values)[i]) && !(missing && isnan((*values)[i]))) return refuse(c, "a weight is not finite", op);
     *count = total; return GF_OK;
+}
+static gf_status tensor(context *c, bytes_t node, size_t index, double **values, size_t *count, size_t dims[2]) {
+    bytes_t name, t; if (!input_name(node, index, &name) || !constant(c, name, &t)) return refuse(c, "an input has to be a constant", op_of(node));
+    return tensor_values(c, t, op_of(node), 0, values, count, dims);
 }
 /* x becomes scale*x + shift: in the last layer, in the trees, or, before a
  * learner and after an activation, in the inputs of the next layer. */
@@ -208,6 +212,63 @@ static gf_status trees(context *c, bytes_t node, size_t output, bytes_t op) {
     for (i = 0; i < total; ++i) if (!out[i].nodes) { gf_tree_node *v; NEW(v, 1); memset(v, 0, sizeof *v); v->feature = v->left = v->right = GF_TREE_LEAF; out[i].nodes = v; out[i].node_count = 1; }
     memset(&c->model, 0, sizeof c->model); c->model.inputs = c->width; c->model.outputs = targets; c->model.classes = targets > 1 ? targets : c->link ? 2 : 0; c->model.base = bases; c->model.trees = out; c->model.tree_count = total; c->trees = 1; c->scaled = 0; return GF_OK;
 }
+/* TreeEnsemble of ai.onnx.ml 5: nodes that split and leaves are counted apart,
+ * over all trees. Equality and sets become sets of categories. */
+typedef struct { size_t id, child; int leaf; } visit;
+static gf_status tensor_attribute(context *c, bytes_t node, const char *name, bytes_t op, int missing, double **v, size_t *n) { bytes_t t; size_t dims[2]; *n = 0; *v = NULL; return attribute(node, name, &t) && find(t, 5, 0, &t) ? tensor_values(c, t, op, missing, v, n, dims) : GF_OK; }
+static gf_status ensemble(context *c, bytes_t node, bytes_t op) {
+    arena *a = &c->a; int64_t *feature, *yes, *no, *yes_leaf, *no_leaf, *missing, *roots, *target; double *split, *weight, *member, *bases, factor = 1; size_t n, k, i, j, t, nm, members, leaves, tree_count, targets, rounds = 0, *uses, *from, *size, total; unsigned char *mode, *used; bytes_t m, data; visit *queue; gf_tree *out = NULL; int pass; uint64_t post = int_attribute(node, "post_transform", 0), aggregate = int_attribute(node, "aggregate_function", 1); gf_status status;
+    if (c->count || c->trees) return refuse(c, "trees after another learner", op);
+#define SAME(call) do { TRY(call); if (k != n) return refuse(c, "tree lists of different lengths", op); } while (0)
+    TRY(ints_of(c, node, "nodes_featureids", &feature, &n)); if (!n) return refuse(c, "no tree nodes", op);
+    SAME(ints_of(c, node, "nodes_truenodeids", &yes, &k)); SAME(ints_of(c, node, "nodes_falsenodeids", &no, &k)); SAME(ints_of(c, node, "nodes_trueleafs", &yes_leaf, &k)); SAME(ints_of(c, node, "nodes_falseleafs", &no_leaf, &k)); SAME(tensor_attribute(c, node, "nodes_splits", op, 1, &split, &k));
+    TRY(ints_of(c, node, "nodes_missing_value_tracks_true", &missing, &nm)); if (nm && nm != n) return refuse(c, "tree lists of different lengths", op);
+    TOP(mode, n); if (!attribute(node, "nodes_modes", &m) || !find(m, 5, 0, &m)) return refuse(c, "tree lists of different lengths", op);
+    if (find(m, 9, 0, &data)) { if (data.n != n) return refuse(c, "tree lists of different lengths", op); memcpy(mode, data.p, n); }
+    else { int64_t *v; if (numbers(m, 5, 0, NULL, NULL) != n) return refuse(c, "tree lists of different lengths", op); TOP(v, n); numbers(m, 5, 0, NULL, v); for (i = 0; i < n; ++i) mode[i] = v[i] < 0 || v[i] > 6 ? 7 : (unsigned char)v[i]; }
+    TRY(tensor_attribute(c, node, "membership_values", op, 1, &member, &members)); TRY(tensor_attribute(c, node, "leaf_weights", op, 0, &weight, &leaves)); { size_t all = n; n = leaves; SAME(ints_of(c, node, "leaf_targetids", &target, &k)); n = all; }
+#undef SAME
+    TRY(ints_of(c, node, "tree_roots", &roots, &tree_count)); if (!tree_count || !leaves) return refuse(c, "no tree nodes", op);
+    targets = (size_t)int_attribute(node, "n_targets", 1); if (!targets || targets > 65536) return refuse(c, "base values do not match the targets", op);
+    if (aggregate > 1) return refuse(c, "trees may be summed or averaged only", op);
+    if (!aggregate) factor = 1/(double)tree_count;
+    if (post && !(post == 1 && targets > 1) && !(post == 2 && targets == 1)) return refuse(c, "post_transform of a regression", op);
+    for (i = 0; i < leaves; ++i) if (target[i] < 0 || (uint64_t)target[i] >= targets) return refuse(c, "a leaf value without a leaf", op);
+    TOP(from, n); TOP(size, n);
+    for (i = 0, k = 0; i < n; ++i) { int64_t f = feature[i]; from[i] = k; size[i] = 1;
+        if (mode[i] > 6) return refuse(c, "an unknown comparison in trees", op);
+        if (f < 0 || (uint64_t)f >= c->width) return refuse(c, "a tree uses a feature the input does not have", op);
+        if (mode[i] == 6) { while (k < members && !isnan(member[k])) ++k; size[i] = k-from[i]; if (!size[i]) return refuse(c, "a set without values in trees", op); ++k; for (j = from[i]; j+1 < from[i]+size[i]; ++j) { size_t at = j+1; double v = member[at]; while (at > from[i] && member[at-1] > v) { member[at] = member[at-1]; --at; } member[at] = v; } for (j = from[i]; j < from[i]+size[i]; ++j) if (member[j] != floor(member[j]) || fabs(member[j]) > INT32_MAX || (j > from[i] && member[j] == member[j-1])) return refuse(c, "a set with other values than whole numbers in trees", op); }
+        else if (isnan(split[i])) return refuse(c, "a number is not finite", op);
+        else if (mode[i] >= 4 && (split[i] != floor(split[i]) || fabs(split[i]) > INT32_MAX)) return refuse(c, "a set with other values than whole numbers in trees", op);
+        if (mode[i] >= 4 && c->scaled) return refuse(c, "sets on scaled inputs in trees", op); }
+    NEW(bases, targets); memset(bases, 0, targets*sizeof *bases); TOP(uses, targets); TOP(used, targets); if (n > (SIZE_MAX/sizeof *queue-1)/2) return GF_OVERFLOW;
+    TOP(queue, 2*n+1);
+    for (pass = 0; pass < 2; ++pass) { /* count the trees of every target, then store them */
+        memset(uses, 0, targets*sizeof *uses);
+        for (t = 0; t < tree_count; ++t) {
+            size_t head, tail = 1, codes = 0; int32_t *code = NULL; memset(used, 0, targets); queue[0].id = (size_t)roots[t]; queue[0].leaf = 0; if (roots[t] < 0 || (uint64_t)roots[t] >= n) return refuse(c, "a tree node without its child", op);
+            for (head = 0; head < tail; ++head) { visit *v = &queue[head]; int side, swapped; if (v->leaf) { used[target[v->id]] = 1; continue; } i = v->id; if (mode[i] >= 4) codes += size[i];
+                v->child = tail; if (tail+2 > 2*n+1) return refuse(c, "damaged trees", op); /* a cycle */
+                swapped = mode[i] == 2 || mode[i] == 3 || mode[i] == 5;
+                for (side = 0; side < 2; ++side) { int second = side != swapped; int64_t to = second ? no[i] : yes[i]; int leaf = (second ? no_leaf[i] : yes_leaf[i]) != 0; if (to < 0 || (uint64_t)to >= (leaf ? leaves : n)) return refuse(c, "a tree node without its child", op); queue[tail].leaf = leaf; queue[tail++].id = (size_t)to; } }
+            if (tail >= GF_TREE_LEAF) return GF_OVERFLOW;
+            if (pass && codes) NEW(code, codes);
+            for (j = 0; j < targets; ++j) if (used[j] || targets == 1) {
+                gf_tree *tree; gf_tree_node *v; size_t at = 0, x; if (!pass) { if (++uses[j] > rounds) rounds = uses[j]; continue; }
+                tree = &out[uses[j]++*targets+j]; NEW(v, tail); memset(v, 0, tail*sizeof *v); tree->nodes = v; tree->node_count = tail; tree->categories = code; tree->category_count = codes;
+                for (x = 0; x < tail; ++x) { int swapped; i = queue[x].id; if (queue[x].leaf) { v[x].feature = v[x].left = v[x].right = GF_TREE_LEAF; v[x].value = (size_t)target[i] == j ? weight[i]*factor : 0; continue; }
+                    swapped = mode[i] == 2 || mode[i] == 3 || mode[i] == 5; v[x].feature = (uint32_t)feature[i]; v[x].left = (uint32_t)queue[x].child; v[x].right = v[x].left+1; v[x].missing_left = (nm && missing[i]) != swapped;
+                    if (mode[i] >= 4) { size_t q; v[x].categorical = 1; v[x].category_offset = (uint32_t)at; v[x].category_count = (uint32_t)size[i]; for (q = 0; q < size[i]; ++q) code[at++] = (int32_t)(mode[i] == 6 ? member[from[i]+q] : split[i]); continue; }
+                    v[x].threshold = float_threshold(mode[i] == 1 || mode[i] == 2 ? nextafterf((float)split[i], -INFINITY) : split[i]); if (c->scaled) { double s = c->scale[v[x].feature]; if (!(s > 0)) return refuse(c, "trees on inputs scaled by zero or less", op); v[x].threshold = (v[x].threshold-c->shift[v[x].feature])/s; } }
+            }
+        }
+        if (!pass) { if (rounds > SIZE_MAX/targets/sizeof *out) return GF_OVERFLOW; NEW(out, rounds*targets); memset(out, 0, rounds*targets*sizeof *out); }
+    }
+    total = rounds*targets; for (i = 0; i < total; ++i) if (!out[i].nodes) { gf_tree_node *v; NEW(v, 1); memset(v, 0, sizeof *v); v->feature = v->left = v->right = GF_TREE_LEAF; out[i].nodes = v; out[i].node_count = 1; }
+    c->link = post == 1 ? 2 : post == 2; c->probabilities = post == 1;
+    memset(&c->model, 0, sizeof c->model); c->model.inputs = c->width; c->model.outputs = targets; c->model.classes = targets > 1 ? targets : c->link ? 2 : 0; c->model.base = bases; c->model.trees = out; c->model.tree_count = total; c->trees = 1; c->scaled = 0; return GF_OK;
+}
 static gf_status apply(context *c, const step *s) {
     bytes_t node = s->node, op = op_of(node), name, t; double *v, *w, *m, *r; size_t n, k, i, dims[2]; arena *a = &c->a; gf_dense_layer *l = c->count ? &c->layers[c->count-1] : NULL; gf_status status;
     if (find(node, 7, 0, &t) && t.n && !is(t, "ai.onnx") && !is(t, "ai.onnx.ml")) return refuse(c, "operator of an unknown domain", op);
@@ -217,6 +278,7 @@ static gf_status apply(context *c, const step *s) {
     if (is(op, "Gemm") || is(op, "MatMul")) return dense(c, node, op);
     if (is(op, "LinearRegressor") || is(op, "LinearClassifier")) return linear(c, node, s->output, op);
     if (is(op, "TreeEnsembleRegressor") || is(op, "TreeEnsembleClassifier")) return trees(c, node, s->output, op);
+    if (is(op, "TreeEnsemble")) return ensemble(c, node, op);
     if (is(op, "Scaler")) { size_t no; double *offset; TRY(floats_of(c, node, "offset", &offset, &no)); TRY(floats_of(c, node, "scale", &v, &n)); if (no) { for (i = 0; i < no; ++i) offset[i] = -offset[i]; TRY(affine(c, NULL, 0, offset, no, op)); } return n ? affine(c, v, n, NULL, 0, op) : GF_OK; }
     if (is(op, "Add") || is(op, "Sub") || is(op, "Mul") || is(op, "Div")) {
         size_t at = 0; int first; if (!input_name(node, 0, &name)) return refuse(c, "an operator without inputs", op);
@@ -249,9 +311,69 @@ static gf_status apply(context *c, const step *s) {
     }
     return refuse(c, "unknown operator", op);
 }
+/* ---- metadata ---- */
+static int metadata(const context *c, const char *name, bytes_t *value) { size_t i; bytes_t entry, n; for (i = 0; find(c->file, 14, i, &entry); ++i) if (find(entry, 1, 0, &n) && is(n, name)) { value->p = NULL; value->n = 0; find(entry, 2, 0, value); return 1; } return 0; }
+typedef struct { bytes_t in; size_t at; } json;
+static int mark(json *j, char want) { while (j->at < j->in.n && (j->in.p[j->at] == ' ' || (j->in.p[j->at] >= 9 && j->in.p[j->at] <= 13))) ++j->at; if (j->at < j->in.n && j->in.p[j->at] == (unsigned char)want) { ++j->at; return 1; } return 0; }
+static int hex4(json *j, uint32_t *v) { int i; *v = 0; for (i = 0; i < 4; ++i) { int c = j->at < j->in.n ? j->in.p[j->at++] : 0; *v = *v*16+(uint32_t)(c >= '0' && c <= '9' ? c-'0' : c >= 'a' && c <= 'f' ? c-'a'+10 : c >= 'A' && c <= 'F' ? c-'A'+10 : 1 << 20); } return *v < 65536; }
+/* The text of a string; without out only its length. */
+static int json_text(json *j, char *out, size_t *length) {
+    size_t n = 0; static const char from[] = "\"\\/bfnrt", to[] = "\"\\/\b\f\n\r\t"; if (!mark(j, '"')) return 0;
+#define PUT(byte) do { if (out) out[n] = (char)(byte); ++n; } while (0)
+    while (j->at < j->in.n) {
+        unsigned char c = j->in.p[j->at++]; const char *e; uint32_t u, low; if (c == '"') { *length = n; return 1; }
+        if (c != '\\') { PUT(c); continue; }
+        c = j->at < j->in.n ? j->in.p[j->at++] : 0; if (c == 'u') {
+            if (!hex4(j, &u)) return 0;
+            if (u >= 0xd800 && u < 0xdc00 && j->in.n-j->at >= 6 && j->in.p[j->at] == '\\' && j->in.p[j->at+1] == 'u') { j->at += 2; if (!hex4(j, &low) || low < 0xdc00 || low > 0xdfff) return 0; u = 0x10000+((u-0xd800) << 10)+(low-0xdc00); }
+            if (u < 0x80) PUT(u); else if (u < 0x800) { PUT(0xc0 | u >> 6); PUT(0x80 | (u & 63)); } else if (u < 0x10000) { PUT(0xe0 | u >> 12); PUT(0x80 | (u >> 6 & 63)); PUT(0x80 | (u & 63)); } else { PUT(0xf0 | u >> 18); PUT(0x80 | (u >> 12 & 63)); PUT(0x80 | (u >> 6 & 63)); PUT(0x80 | (u & 63)); }
+            continue; }
+        e = c ? strchr(from, c) : NULL; if (!e) return 0;
+        PUT(to[e-from]); }
+#undef PUT
+    return 0;
+}
+/* A list of strings; count is SIZE_MAX if the text is something else. */
+static gf_status json_list(context *c, json *j, const gf_label **out, size_t *count) {
+    arena *a = &c->a; json start = *j; size_t n = 0, i, length; gf_label *l; *count = SIZE_MAX; *out = NULL; if (!mark(j, '[')) return GF_OK;
+    if (!mark(j, ']')) do { if (!json_text(j, NULL, &length)) return GF_OK; ++n; } while (mark(j, ',')); else { *count = 0; return GF_OK; }
+    if (!mark(j, ']')) return GF_OK;
+    *j = start; mark(j, '['); NEW(l, n); for (i = 0; i < n; ++i) { char *text; json again = *j; json_text(&again, NULL, &length); NEW(text, length+1); json_text(j, text, &length); l[i].data = text; l[i].length = length; mark(j, i+1 < n ? ',' : ']'); }
+    *count = n; *out = l; return GF_OK;
+}
+/* Names count if their number fits; text of other tools is left alone. */
+static gf_status read_names(context *c, gf_onnx_model *m) {
+    arena *a = &c->a; json j; const gf_label *l; size_t n, i, low = a->low; bytes_t v; gf_status status; j.at = 0;
+    if (metadata(c, "features", &j.in)) { TRY(json_list(c, &j, &l, &n)); if (n == m->inputs) m->features = l; else a->low = low; }
+    low = a->low; j.at = 0; if (m->classes && metadata(c, "labels", &j.in)) { TRY(json_list(c, &j, &l, &n)); if (n == m->classes) m->labels = l; else a->low = low; }
+    if (metadata(c, "target", &v) && v.n) { char *text; NEW(text, v.n); memcpy(text, v.p, v.n); m->target.data = text; m->target.length = v.n; }
+    low = a->low; j.at = 0; if (metadata(c, "categories", &j.in) && mark(&j, '[')) { gf_onnx_categories *all; NEW(all, m->inputs); for (i = 0; i < m->inputs; ++i) { TRY(json_list(c, &j, &all[i].values, &all[i].count)); if (all[i].count == SIZE_MAX || !mark(&j, i+1 < m->inputs ? ',' : ']')) break; } if (i == m->inputs) m->categories = all; else a->low = low; }
+    return GF_OK;
+}
+static gf_status constant_named(context *c, const char *prefix, size_t index, int numbered, const double **v, size_t *n) { /* kept in the model */
+    arena *a = &c->a; char name[40], digits[24]; size_t k = 0, at = strlen(prefix), dims[2], high = a->high; bytes_t b, t, none = {NULL, 0}; double *from, *to; gf_status status; memcpy(name, prefix, at); if (numbered) { do { digits[k++] = (char)('0'+index%10); index /= 10; } while (index); while (k) name[at++] = digits[--k]; }
+    b.p = (const unsigned char *)name; b.n = at; if (!constant(c, b, &t)) return refuse(c, "a damaged calibration", none);
+    TRY(tensor_values(c, t, none, 0, &from, n, dims)); NEW(to, *n); memcpy(to, from, *n*sizeof *to); a->high = high; *v = to; return GF_OK;
+}
+/* Calibration and threshold of a file of gf_onnx_auto_write. */
+static gf_status read_calibration(context *c, gf_onnx_model *m) {
+    arena *a = &c->a; bytes_t v, b, t, none = {NULL, 0}; gf_calibration *cal = &m->calibration; size_t k = m->classes == 2 ? 1 : m->classes, n, j, high = a->high; gf_status status; if (!m->classes || !metadata(c, "gofast-ml", &v)) return GF_OK;
+    if (metadata(c, "calibration", &v)) {
+        cal->classes = m->classes; m->calibrated = 1;
+        if (is(v, "platt")) { cal->kind = GF_CALIBRATION_PLATT; TRY(constant_named(c, "platt_a", 0, 0, &cal->slope, &n)); if (n != k) return refuse(c, "a damaged calibration", none); TRY(constant_named(c, "platt_b", 0, 0, &cal->intercept, &n)); if (n != k) return refuse(c, "a damaged calibration", none); }
+        else if (is(v, "isotonic")) { size_t *offsets; double *x, *y; cal->kind = GF_CALIBRATION_ISOTONIC; NEW(offsets, k+1); offsets[0] = 0; for (j = 0; j < k; ++j) { const double *p; size_t low = a->low; TRY(constant_named(c, "iso_x", j, 1, &p, &n)); a->low = low; offsets[j+1] = offsets[j]+n; }
+            NEW(x, offsets[k]); NEW(y, offsets[k]); for (j = 0; j < k; ++j) { const double *p; size_t low = a->low; TRY(constant_named(c, "iso_x", j, 1, &p, &n)); memcpy(x+offsets[j], p, n*sizeof *x); a->low = low; TRY(constant_named(c, "iso_y", j, 1, &p, &n)); a->low = low; if (n != offsets[j+1]-offsets[j]) return refuse(c, "a damaged calibration", none); memcpy(y+offsets[j], p, n*sizeof *y); }
+            cal->offsets = offsets; cal->x = x; cal->y = y; cal->step_count = offsets[k]; }
+        else return refuse(c, "an unknown calibration", none);
+        { double *p; TOP(p, m->classes); for (j = 0; j < m->classes; ++j) p[j] = 1/(double)m->classes; if (gf_calibration_apply(cal, p, m->classes, p, m->classes, 0, 0, &n) != GF_OK) return refuse(c, "a damaged calibration", none); a->high = high; }
+    }
+    b.p = (const unsigned char *)"threshold"; b.n = 9; if (m->classes == 2 && constant(c, b, &t)) { double *p; size_t dims[2]; TRY(tensor_values(c, t, none, 0, &p, &n, dims)); a->high = high; m->has_threshold = 1; m->threshold = nextafterf((float)*p, INFINITY); }
+    return GF_OK;
+}
 /* The output to read: a named one, or the only one that is no label. */
 static gf_status choose_output(context *c, bytes_t *name) {
     size_t i, found = 0; bytes_t v, n, node, none = {NULL, 0}; size_t o;
+    if (metadata(c, "gofast-ml", &v) && metadata(c, "scores", name) && producer(c, *name, &node, &o)) return GF_OK; /* before the calibration */
     for (i = 0; find(c->graph, 12, i, &v); ++i) {
         bytes_t type, tensor_type; uint64_t element = 1; if (!find(v, 1, 0, &n)) continue;
         if (find(v, 2, 0, &type) && find(type, 1, 0, &tensor_type)) element = number(tensor_type, 1, 1);
@@ -266,7 +388,7 @@ static gf_status learner_width(context *c, const step *s, size_t *width) { /* wi
     bytes_t op = op_of(s->node); size_t n, dims[2], high = c->a.high; double *v; int64_t *f; gf_status status = GF_OK; *width = 0;
     if (is(op, "Gemm") || is(op, "MatMul")) { status = tensor(c, s->node, 1, &v, &n, dims); if (status == GF_OK) *width = is(op, "Gemm") && int_attribute(s->node, "transB", 0) ? dims[1] : dims[0]; }
     else if (is(op, "LinearRegressor") || is(op, "LinearClassifier")) { size_t rows; status = floats_of(c, s->node, "coefficients", &v, &n); if (status == GF_OK) { *width = n; status = floats_of(c, s->node, "intercepts", &v, &rows); if (rows) *width = n/rows; } }
-    else if (is(op, "TreeEnsembleRegressor") || is(op, "TreeEnsembleClassifier")) { size_t i; status = ints_of(c, s->node, "nodes_featureids", &f, &n); for (i = 0; status == GF_OK && i < n; ++i) if (f[i] >= 0 && (uint64_t)f[i] < UINT32_MAX && (size_t)f[i]+1 > *width) *width = (size_t)f[i]+1; }
+    else if (is(op, "TreeEnsembleRegressor") || is(op, "TreeEnsembleClassifier") || is(op, "TreeEnsemble")) { size_t i; status = ints_of(c, s->node, "nodes_featureids", &f, &n); for (i = 0; status == GF_OK && i < n; ++i) if (f[i] >= 0 && (uint64_t)f[i] < UINT32_MAX && (size_t)f[i]+1 > *width) *width = (size_t)f[i]+1; }
     c->a.high = high; return status;
 }
 static gf_status read_graph(context *c, gf_onnx_model *m) {
@@ -306,12 +428,12 @@ static gf_status read_graph(context *c, gf_onnx_model *m) {
         m->kind = GF_ONNX_NETWORK; m->network.layers = c->layers; m->network.count = c->count; m->outputs = l->outputs; m->classes = c->probabilities ? l->outputs : 0;
         if (gf_dense_requirements(&m->network, &m->scratch_doubles, &train) != GF_OK) return refuse(c, "an unsupported network", none);
     }
-    m->labels = c->label_count == m->classes ? c->labels : NULL; m->bytes = a->low; return GF_OK;
+    m->labels = c->label_count == m->classes ? c->labels : NULL; TRY(read_names(c, m)); TRY(read_calibration(c, m)); m->bytes = a->low; return GF_OK;
 }
 gf_status gf_onnx_read(const void *file, size_t length, void *memory, size_t bytes, gf_onnx_model *model, gf_onnx_report *report) {
     context c; bytes_t all, none = {NULL, 0}; gf_onnx_model m; gf_status status; size_t i; bytes_t part; if (!file || !memory || !model) return GF_INVALID_ARGUMENT;
     memset(&c, 0, sizeof c); if (report) memset(report, 0, sizeof *report);
-    c.report = report; all.p = (const unsigned char *)file; all.n = length; c.a.base = (unsigned char *)memory; c.a.high = bytes/sizeof(unit)*sizeof(unit);
+    c.report = report; all.p = (const unsigned char *)file; all.n = length; c.file = all; c.a.base = (unsigned char *)memory; c.a.high = bytes/sizeof(unit)*sizeof(unit);
     if (!well_formed(all) || !find(all, 7, 0, &c.graph) || !well_formed(c.graph)) return refuse(&c, "not an ONNX file", none);
     for (i = 0; find(c.graph, 1, i, &part) && i < 100000; ++i) if (!well_formed(part)) return refuse(&c, "a damaged operator", none);
     status = read_graph(&c, &m); if (status == GF_OK) *model = m;
@@ -321,6 +443,6 @@ gf_status gf_onnx_predict(const gf_onnx_model *m, const double *x, size_t nx, do
     if (!m || !m->inputs || !x || !out || !scratch) return GF_INVALID_ARGUMENT;
     if (nx != m->inputs || no != m->outputs) return GF_DIMENSION_MISMATCH;
     if (ns < m->scratch_doubles) return GF_BUFFER_TOO_SMALL;
-    if (m->kind == GF_ONNX_NETWORK) return gf_dense_predict(&m->network, x, nx, out, no, scratch, ns);
-    return m->classes ? gf_gbdt_probabilities(&m->trees, x, nx, out, no) : gf_gbdt_scores(&m->trees, x, nx, out, no);
+    { size_t label; gf_status status = m->kind == GF_ONNX_NETWORK ? gf_dense_predict(&m->network, x, nx, out, no, scratch, ns) : m->classes ? gf_gbdt_probabilities(&m->trees, x, nx, out, no) : gf_gbdt_scores(&m->trees, x, nx, out, no);
+      return status == GF_OK && m->calibrated ? gf_calibration_apply(&m->calibration, out, no, out, no, 1, 0, &label) : status; }
 }

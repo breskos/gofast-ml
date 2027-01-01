@@ -62,7 +62,7 @@ static void run(int regression) {
     printf("  before the change %.3f, right after it %.3f, later %.3f; %lu trees replaced; file %.0f KB, memory %.0f KB\n", before, after, late, (unsigned long)replaced, (double)bytes/1e3, (double)back.bytes/1e3);
     if (regression) CHECK(before < 8 && after > 1.5*before && late < .6*after); else CHECK(before > .85 && after < before && late > after+.05);
     CHECK(replaced > 0);
-    { static unsigned char graph[64]; static double copy[4096]; size_t n; CHECK_STATUS(gf_onnx_auto_write(&m.model, copy, sizeof copy, graph, sizeof graph, &n), GF_INVALID_FORMAT); } /* ONNX has no such trees */
+    { static unsigned char graph[64]; size_t n; CHECK_STATUS(gf_onnx_auto_write(&m.model, NULL, graph, sizeof graph, &n), GF_INVALID_FORMAT); } /* ONNX has no such trees */
     /* explanations add up */
     CHECK_OK(gf_records_explain_scratch(&m, &need)); CHECK(need <= sizeof scratch/sizeof *scratch); CHECK_OK(gf_records_predict(&m, NULL, spans, FIELDS, scores, m.label_count ? m.label_count : 1, &p, scratch, need, text, sizeof text)); CHECK_OK(gf_records_explain(&m, NULL, spans, FIELDS, p.class_index, &e, phi, m.group_count, scratch, need, text, sizeof text)); for (sum = e.base, i = 0; i < m.group_count; ++i) sum += phi[i]; CHECK_NEAR(sum, e.value, 1e-9);
     /* refused records change nothing */

@@ -436,21 +436,47 @@ gf_status gf_records_importance(const gf_records_model *m, const gf_records *d, 
     u.m = m; u.d = d; u.row = row; u.scratch = scratch; u.n = n; u.text = text; u.nt = nt; if (!repeats) repeats = 5;
     return gf_permutation_importance(m->input_count, d->rows, repeats, m->label_count > 0, seed, importance_score, &u, result, m->input_count, drops, m->input_count*repeats, indices, d->rows);
 }
-/* ---- models of other tools ---- */
+/* ---- ONNX ---- */
+static char *digits_to(char *end, size_t v) { do *--end = (char)('0'+v%10); while (v /= 10); return end; } /* ends before end */
+static gf_status copied(arena *a, gf_label from, gf_label *to) { char *text; NEW(text, from.length+1); if (from.length) memcpy(text, from.data, from.length); to->data = text; to->length = from.length; return GF_OK; }
+static gf_status joined(arena *a, gf_label name, const char *what, size_t number, gf_label *to) { /* "sales lag 7" */
+    char *text, digits[24], *d = digits_to(digits+24, number); size_t n = strlen(what), k = (size_t)(digits+24-d); NEW(text, name.length+n+k); if (name.length) memcpy(text, name.data, name.length); memcpy(text+name.length, what, n); memcpy(text+name.length+n, d, k); to->data = text; to->length = name.length+n+k; return GF_OK;
+}
+gf_status gf_records_onnx_write(const gf_records_model *m, void *memory, size_t bytes, void *output, size_t capacity, size_t *written) {
+    arena block, *a = &block; gf_label *features; gf_onnx_categories *categories; gf_onnx_names names; size_t i, j, n; gf_status status; if (!m || !memory || !written) return GF_INVALID_ARGUMENT;
+    a->base = (unsigned char *)memory; a->low = 0; a->high = bytes/sizeof(unit)*sizeof(unit); n = m->model.features; memset(&names, 0, sizeof names);
+    for (i = 0; i < m->input_count; ++i) { const gf_records_input *in = &m->inputs[i]; if (in->width != 1 || (in->encoding != GF_ENCODING_CATEGORIES && in->schema.kind != GF_SCHEMA_NUMBER && in->schema.kind != GF_SCHEMA_FORMATTED_NUMBER)) return GF_INVALID_FORMAT; }
+    NEW(features, n); NEW(categories, n); memset(categories, 0, n*sizeof *categories);
+    for (i = 0; i < m->input_count; ++i) { const gf_records_input *in = &m->inputs[i]; features[i] = m->names[in->field]; if (in->encoding == GF_ENCODING_CATEGORIES) { const gf_dictionary *d = &in->parts[0]; gf_label *values; NEW(values, d->count); for (j = 0; j < d->count; ++j) { values[j].data = d->text+d->entries[j].offset; values[j].length = d->entries[j].length; } categories[i].values = values; categories[i].count = d->count; } }
+    for (; i < n; ++i) { size_t field, lag, window; TRY(gf_records_group(m, m->groups[i], &field, &lag, &window)); TRY(joined(a, m->names[field], lag ? " lag " : " mean ", lag ? lag : window, &features[i])); }
+    names.features = features; names.feature_count = n; names.labels = m->labels; names.label_count = m->label_count; names.target = m->names[m->target]; names.categories = categories; return gf_onnx_auto_write(&m->model, &names, output, capacity, written);
+}
+/* Codes are the positions in the dictionary of an input. */
+static gf_status import_categories(arena *a, const gf_onnx_categories *from, gf_records_input *in) {
+    gf_dictionary *d = &in->parts[0]; gf_dictionary_entry *entries; char *text; size_t i, total = 0; if (from->count > WIDE-1) return GF_INVALID_FORMAT;
+    for (i = 0; i < from->count; ++i) total += from->values[i].length;
+    NEW(entries, from->count); NEW(text, total+1); for (i = total = 0; i < from->count; ++i) { memcpy(text+total, from->values[i].data, from->values[i].length); entries[i].offset = total; entries[i].length = from->values[i].length; total += from->values[i].length; }
+    memset(d, 0, sizeof *d); d->mode = GF_DICTIONARY_WHOLE; d->entries = entries; d->text = text; d->count = from->count; d->text_length = total; in->encoding = GF_ENCODING_CATEGORIES; return GF_OK;
+}
 gf_status gf_records_import(const gf_onnx_model *o, const gf_label *names, const gf_records *background, void *memory, size_t bytes, gf_records_model *result) {
-    arena block, *a = &block; gf_records_model m; gf_auto_member *member; gf_records_input *inputs; gf_label *own, *labels; size_t n, i, j, *groups, *codes; double *fill, *mean, *factor, *average; unsigned char *indicator; char *text; gf_status status;
-    if (!o || !o->inputs || !names || !memory || !result || (background && (!background->cells || !background->rows))) return GF_INVALID_ARGUMENT;
+    static const gf_label plain = {"x", 1}, target = {"target", 6}; arena block, *a = &block; gf_records_model m; gf_auto_member *member; gf_records_input *inputs; gf_label *own, *labels; size_t n, i, j, *groups, *codes; double *fill, *mean, *factor, *average; unsigned char *indicator; gf_status status;
+    if (!o || !o->inputs || !memory || !result || (background && (!background->cells || !background->rows))) return GF_INVALID_ARGUMENT;
     n = o->inputs; if (background && background->fields != n+1) return GF_DIMENSION_MISMATCH;
-    if (o->kind == GF_ONNX_NETWORK && !o->classes && o->outputs != 1) return GF_INVALID_FORMAT; /* several values */
+    if (o->kind == GF_ONNX_NETWORK && ((!o->classes && o->outputs != 1) || o->categories)) return GF_INVALID_FORMAT; /* several values, or codes as numbers */
     a->base = (unsigned char *)memory; a->low = 0; a->high = bytes/sizeof(unit)*sizeof(unit); memset(&m, 0, sizeof m);
-    NEW(own, n+1); for (i = 0; i <= n; ++i) { if (!names[i].data || !names[i].length) return GF_INVALID_ARGUMENT; for (j = 0; j < i; ++j) if (names[j].length == names[i].length && !memcmp(names[j].data, names[i].data, names[i].length)) return GF_INVALID_ARGUMENT; NEW(text, names[i].length); memcpy(text, names[i].data, names[i].length); own[i].data = text; own[i].length = names[i].length; }
-    if (o->classes) { NEW(labels, o->classes); for (i = 0; i < o->classes; ++i) { char digits[24]; size_t k = 0, v = i; if (o->labels) { NEW(text, o->labels[i].length+1); memcpy(text, o->labels[i].data, o->labels[i].length); labels[i].length = o->labels[i].length; } else { do { digits[k++] = (char)('0'+v%10); v /= 10; } while (v); NEW(text, k); for (j = 0; j < k; ++j) text[j] = digits[k-1-j]; labels[i].length = k; } labels[i].data = text; } m.labels = labels; m.label_count = o->classes; }
-    NEW(inputs, n); memset(inputs, 0, n*sizeof *inputs); NEW(groups, n); for (i = 0; i < n; ++i) { inputs[i].field = inputs[i].at = groups[i] = i; inputs[i].encoding = GF_ENCODING_NUMBER; TRY(gf_records_bind(&inputs[i])); }
+    NEW(own, n+1);
+    for (i = 0; i <= n; ++i) {
+        if (names) TRY(copied(a, names[i], &own[i])); else if (i == n) TRY(copied(a, o->target.length ? o->target : target, &own[i])); else if (o->features) TRY(copied(a, o->features[i], &own[i])); else TRY(joined(a, plain, "", i, &own[i]));
+        if (!own[i].length) return GF_INVALID_ARGUMENT;
+        for (j = 0; j < i; ++j) if (own[j].length == own[i].length && !memcmp(own[j].data, own[i].data, own[i].length)) return GF_INVALID_ARGUMENT; }
+    if (o->classes) { static const gf_label none = {"", 0}; NEW(labels, o->classes); for (i = 0; i < o->classes; ++i) if (o->labels) TRY(copied(a, o->labels[i], &labels[i])); else TRY(joined(a, none, "", i, &labels[i])); m.labels = labels; m.label_count = o->classes; }
+    NEW(inputs, n); memset(inputs, 0, n*sizeof *inputs); NEW(groups, n); for (i = 0; i < n; ++i) { inputs[i].field = inputs[i].at = groups[i] = i; inputs[i].encoding = GF_ENCODING_NUMBER; if (o->categories && o->categories[i].count) TRY(import_categories(a, &o->categories[i], &inputs[i])); TRY(gf_records_bind(&inputs[i])); }
     m.names = own; m.field_count = n+1; m.target = n; m.time = m.entity = NONE; m.inputs = inputs; m.input_count = m.group_count = n; m.groups = groups;
-    NEW(fill, n); NEW(mean, n); NEW(factor, n); NEW(codes, n); NEW(indicator, n); NEW(average, n); memset(fill, 0, n*sizeof *fill); memset(mean, 0, n*sizeof *mean); memset(codes, 0, n*sizeof *codes); memset(indicator, 0, n); memset(average, 0, n*sizeof *average); for (i = 0; i < n; ++i) factor[i] = 1;
+    NEW(fill, n); NEW(mean, n); NEW(factor, n); NEW(codes, n); NEW(indicator, n); NEW(average, n); memset(fill, 0, n*sizeof *fill); memset(mean, 0, n*sizeof *mean); memset(codes, 0, n*sizeof *codes); memset(indicator, 0, n); for (i = 0; i < n; ++i) { factor[i] = 1; average[i] = inputs[i].encoding == GF_ENCODING_CATEGORIES ? NAN : 0; }
     member = m.model.members; m.model.features = n; m.model.classes = o->classes; m.model.member_count = 1; member->inputs = member->width = n; member->fill = fill; member->mean = mean; member->factor = factor; member->codes = codes; member->indicator = indicator; member->average = average; member->target_scale = 1;
     if (o->kind == GF_ONNX_TREES) { member->learner = GF_AUTO_TREES; member->native = 1; member->trees = o->trees; } else { member->learner = GF_AUTO_NETWORK; member->network = o->network; }
+    m.model.calibrated = o->calibrated; m.model.calibration = o->calibration; m.model.has_threshold = o->has_threshold; m.model.threshold = o->threshold;
     m.model.scratch_doubles = gf_auto_member_scratch(member)+2*(o->classes ? o->classes : 1); m.scratch_doubles = n+WIDE+m.model.scratch_doubles;
-    if (background) for (j = 0; j < n; ++j) { size_t seen = 0; double sum = 0, v; for (i = 0; i < background->rows; ++i) { gf_text_span c = trim(background->cells[i*(n+1)+j]); int missing; TRY(gf_text_is_missing_utf8(c.data, c.length, &missing)); if (missing) continue; TRY(gf_parse_float(c.data, c.length, &v)); sum += (v-sum)/(double)++seen; } average[j] = fill[j] = sum; }
+    if (background) for (j = 0; j < n; ++j) { size_t seen = 0; double sum = 0, v; if (isnan(average[j])) continue; for (i = 0; i < background->rows; ++i) { gf_text_span c = trim(background->cells[i*(n+1)+j]); int missing; TRY(gf_text_is_missing_utf8(c.data, c.length, &missing)); if (missing) continue; TRY(gf_parse_float(c.data, c.length, &v)); sum += (v-sum)/(double)++seen; } average[j] = fill[j] = sum; }
     m.model.bytes = m.bytes = a->low; *result = m; return GF_OK;
 }

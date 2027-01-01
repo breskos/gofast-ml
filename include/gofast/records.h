@@ -116,12 +116,23 @@ gf_status gf_records_learn(gf_records_model *model, const gf_records_history *hi
 gf_status gf_records_features(const gf_records_model *model, const gf_records_history *history, const gf_text_span *cells, size_t count,
                               double *features, size_t feature_count, double *scratch, size_t scratch_count, char *text, size_t text_count);
 gf_status gf_auto_member_encode(const gf_auto_member *member, const double *features, size_t feature_count, double *output, size_t output_count);
-/* A model read with gf_onnx_read, as a model on raw records with numbers:
- * names has one entry per input and one for the target, which is the last.
+/* The model as an ONNX file, with the names of columns, classes and target, and
+ * the values of categories, see gf_onnx_names. The input holds the numbers of
+ * the columns in the order of model->inputs, then lags ("sales lag 7") and the
+ * mean of a window ("sales mean 7"); a column of categories holds the position
+ * of its value, and NaN for an unknown one. Columns of other kinds need their
+ * text, so models with them return GF_INVALID_FORMAT, as do the models that
+ * gf_onnx_auto_write refuses. memory is for the names: 64 bytes per input and
+ * 16 per category, and the names of lags. Without output only the bytes of the
+ * file are counted, with GF_BUFFER_TOO_SMALL. */
+gf_status gf_records_onnx_write(const gf_records_model *model, void *memory, size_t bytes, void *output, size_t capacity, size_t *written);
+/* A model read with gf_onnx_read, as a model on raw records: names has one
+ * entry per input and one for the target, which is the last, or is NULL for
+ * the names of the file, x0, x1, ... and "target" where it has none.
  * background, when not NULL, has those fields and holds records like the
  * training data; explanations compare with their average, otherwise with 0.
- * The result does not borrow the arguments, except for the network weights
- * and trees of model. */
+ * The result does not borrow the arguments, except for the network weights,
+ * trees and calibration of model. */
 gf_status gf_records_import(const gf_onnx_model *model, const gf_label *names, const gf_records *background,
                             void *memory, size_t bytes, gf_records_model *result);
 /* Contributions of the inputs and lags to a prediction, see gf_auto_explain. */

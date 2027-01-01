@@ -20,13 +20,17 @@ has out "left out: order (every value is different, like an ID)"; has out "time 
 "$gofast" predict orders.gf orders.csv -comma ';' -keep=false >out; has out "prediction;p_late;p_on time"; [ "$(wc -l <out)" -eq 701 ] || fail "wrong number of predictions"
 echo '[{"ordered": "14.03.2026 23:10", "packing": "35 min", "price": "\u20ac 12,50", "discount": "5 %", "express": "nein", "weight": "16,2 kg"}, {}]' >r.json
 "$gofast" explain orders.gf r.json -top 2 >out; has out "contribution"; has out "all others"
-refuses "only models on numbers" export orders.gf
+refuses "ONNX has no place for the column" export orders.gf
 
 "$gofast" try spirals -rows 600 -save spirals.csv -out all.gf -learners linear -quick -trials 0 >out 2>&1
 "$gofast" train spirals.csv -target arm -learner network -calibration none -out net.gf >out 2>&1; has out "held out"
 "$gofast" export net.gf >out; has out "classes: a, b"
-"$gofast" import model.onnx -names x,y -labels a,b -target arm -background spirals.csv -out back.gf >out; has out "network with 2 inputs"
+"$gofast" import model.onnx -background spirals.csv -out back.gf >out; has out "network with 2 inputs"; has out "columns: x, y"; has out "target: arm"; has out "classes: a, b"
+"$gofast" import model.onnx -names u,v -labels c,d -target side -out other.gf >out; has out "columns: u, v"; has out "target: side"; has out "classes: c, d"; refuses "-names has 1" import model.onnx -names u
 "$gofast" predict net.gf spirals.csv -out a.csv; "$gofast" predict back.gf spirals.csv -out b.csv; cut -d, -f1-4 a.csv >a; cut -d, -f1-4 b.csv >b; cmp a b || fail "the model changed on its way through ONNX"
+awk 'BEGIN { srand(3); print "color,size,price"; n = split("red green blue black white", c, " "); for (i = 0; i < 500; ++i) { k = int(rand()*n)+1; s = rand()*9; printf "%s,%.3f,%.3f\n", c[k], s, (k == 2 || k == 4 ? 20 : 5)+s+rand()/9 } }' >paint.csv
+"$gofast" train paint.csv -target price -learner trees -out paint.gf >out 2>&1; has out "chose trees-native"; "$gofast" export paint.gf -out paint.onnx >out; has out "color, size"; has out "0 = "
+"$gofast" import paint.onnx -background paint.csv -out paint2.gf >out; has out "target: price"; "$gofast" predict paint.gf paint.csv -keep=false >a; "$gofast" predict paint2.gf paint.csv -keep=false >b; cut -d, -f1 a | awk '{ printf "%.3f\n", $1 }' >a2; awk '{ printf "%.3f\n", $1 }' b >b2; cmp a2 b2 || fail "categories changed on their way through ONNX"
 "$gofast" doctor net.gf spirals.csv >out; has out "parameters"
 
 "$gofast" try smart-meter -rows 1000 -save meter.csv -out meter.gf -learners linear -quick -trials 0 >out 2>&1; has out "linear-lags"
