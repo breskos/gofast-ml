@@ -12,10 +12,13 @@ DEPFLAGS = -MMD -MP
 HOSTED ?= 1
 COVERAGE_MIN ?= 99
 
-# Sources that need strtod/snprintf-style hosted library functions.
+# Sources that need strtod/snprintf-style hosted library functions or threads.
 HOSTED_SOURCES = src/parse.c src/persist.c src/persist_online.c src/pipeline.c src/schema.c \
-	src/model.c src/records.c src/records_file.c src/encoder_file.c src/model_file.c
+	src/model.c src/records.c src/records_file.c src/encoder_file.c src/model_file.c src/threads.c
+# Only threads.c needs them.
+THREADS = -pthread
 ifeq ($(HOSTED),0)
+THREADS =
 BUILD ?= build/embedded
 SOURCES = $(filter-out $(HOSTED_SOURCES),$(sort $(wildcard src/*.c)))
 else
@@ -42,7 +45,7 @@ CLI_OBJECTS = $(patsubst cli/%.c,$(BUILD)/cli/%.o,$(sort $(wildcard cli/*.c)))
 $(BUILD)/cli/%.o: cli/%.c | $(BUILD)/cli
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLOAT) $(WARN) $(DEPFLAGS) -c $< -o $@
 $(BUILD)/gofast: $(CLI_OBJECTS) $(BUILD)/libgofast.a
-	$(CC) $(CFLAGS) $(CLI_OBJECTS) $(BUILD)/libgofast.a -lm -o $@
+	$(CC) $(CFLAGS) $(CLI_OBJECTS) $(BUILD)/libgofast.a -lm $(THREADS) -o $@
 cli: $(BUILD)/gofast
 check-cli: $(BUILD)/gofast
 	sh tests/cli.sh $(BUILD)/gofast
@@ -61,14 +64,14 @@ $(BUILD)/libgofast.a: $(OBJECTS)
 	rm -f $@
 	$(AR) rcs $@ $^
 $(BUILD)/test_%: tests/test_%.c $(BUILD)/libgofast.a
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLOAT) $(WARN) $(DEPFLAGS) $< $(BUILD)/libgofast.a -lm -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLOAT) $(WARN) $(DEPFLAGS) $< $(BUILD)/libgofast.a -lm $(THREADS) -o $@
 $(BUILD)/examples/%: examples/%.c $(BUILD)/libgofast.a | $(BUILD)/examples
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLOAT) $(WARN) $(DEPFLAGS) $< $(BUILD)/libgofast.a -lm -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLOAT) $(WARN) $(DEPFLAGS) $< $(BUILD)/libgofast.a -lm $(THREADS) -o $@
 $(BUILD)/check_coverage: tools/check_coverage.c | $(BUILD)
 	$(CC) -O2 $(WARN) $< -o $@
 
 $(BUILD)/bench: bench/bench.c $(BUILD)/libgofast.a
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLOAT) $(WARN) $(DEPFLAGS) $< $(BUILD)/libgofast.a -lm -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLOAT) $(WARN) $(DEPFLAGS) $< $(BUILD)/libgofast.a -lm $(THREADS) -o $@
 bench: $(BUILD)/bench
 	$(BUILD)/bench
 # Code size of the embedded profile, compiled with clang for a Cortex-M4.
@@ -81,7 +84,7 @@ device:
 # One ONNX file per kind of model with its outputs, for tools/onnxruntime/check.py.
 onnx-models: $(BUILD)/libgofast.a
 	mkdir -p $(BUILD)/onnx
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLOAT) $(WARN) tools/onnxruntime/models.c $(BUILD)/libgofast.a -lm -o $(BUILD)/onnx-models
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FLOAT) $(WARN) tools/onnxruntime/models.c $(BUILD)/libgofast.a -lm $(THREADS) -o $(BUILD)/onnx-models
 	$(BUILD)/onnx-models $(BUILD)/onnx
 
 test: $(TESTS)

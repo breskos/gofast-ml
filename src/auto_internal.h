@@ -3,6 +3,7 @@
 #ifndef GOFAST_AUTO_INTERNAL_H
 #define GOFAST_AUTO_INTERNAL_H
 #include "gofast/auto_fit.h"
+#include "gofast/evaluation.h"
 /* Memory from both ends of one block: models grow from the low end, the state
  * of a search lies at the high end. */
 typedef struct { unsigned char *base; size_t low, high; } arena;
@@ -18,6 +19,8 @@ static inline void *take(arena *a, size_t count, size_t size, int top) {
 #define NEW(pointer, count) do { (pointer) = take(a, (count), sizeof *(pointer), 0); if (!(pointer)) return GF_BUFFER_TOO_SMALL; } while (0)
 #define TOP(pointer, count) do { (pointer) = take(a, (count), sizeof *(pointer), 1); if (!(pointer)) return GF_BUFFER_TOO_SMALL; } while (0)
 #define TRY(call) do { status = (call); if (status != GF_OK) return status; } while (0)
+/* A score over some rows; items has n entries for the area under the curve. */
+double gf_auto_score_rows(const double *targets, size_t classes, const double *predictions, const size_t *rows, size_t n, gf_auto_score score, gf_score_item *items);
 /* An upper bound of the memory of a search; outputs is 1 for values. */
 gf_status gf_auto_memory_bound(size_t rows, size_t width, size_t outputs, int categorical, int timed, size_t *bytes);
 gf_status gf_auto_settings_bound(size_t rows, size_t width, size_t classes, const gf_auto_config *config, size_t *bytes);

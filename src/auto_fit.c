@@ -238,32 +238,34 @@ static void fold_rows(const search *s, size_t fold, size_t size, size_t *train, 
 }
 static void sift_items(gf_score_item *v, size_t root, size_t n) { while (root < n/2) { size_t child = 2*root+1; gf_score_item tmp; if (child+1 < n && v[child+1].score > v[child].score) ++child; if (v[root].score >= v[child].score) return; tmp = v[root]; v[root] = v[child]; v[child] = tmp; root = child; } }
 static void sort_items(gf_score_item *v, size_t n) { size_t i; for (i = n/2; i > 0; --i) sift_items(v, i-1, n); for (i = n; i > 1; --i) { gf_score_item tmp = v[0]; v[0] = v[i-1]; v[i-1] = tmp; sift_items(v, 0, i-1); } }
-static double score_rows(const search *s, const double *predictions, const size_t *rows, size_t n, gf_auto_score score) {
-    const gf_auto_data *d = s->d; size_t i, c, k = s->outputs; double sum = 0, square = 0, mean = 0, spread = 0;
+/* rows are positions in targets and, times the classes, in predictions. */
+double gf_auto_score_rows(const double *targets, size_t classes, const double *predictions, const size_t *rows, size_t n, gf_auto_score score, gf_score_item *items) {
+    size_t i, c, k = classes ? classes : 1; double sum = 0, square = 0, mean = 0, spread = 0;
     if (!n) return NAN;
-    if (!d->classes) {
-        for (i = 0; i < n; ++i) { double t = d->targets[rows[i]], e = predictions[rows[i]]-t, delta = t-mean; sum += fabs(e); square += e*e; mean += delta/(double)(i+1); spread += delta*(t-mean); }
+    if (!classes) {
+        for (i = 0; i < n; ++i) { double t = targets[rows[i]], e = predictions[rows[i]]-t, delta = t-mean; sum += fabs(e); square += e*e; mean += delta/(double)(i+1); spread += delta*(t-mean); }
         if (score == GF_AUTO_SCORE_MAE) return sum/(double)n;
         if (score == GF_AUTO_SCORE_R2) return spread > 0 ? 1-square/spread : 0;
         return sqrt(square/(double)n);
     }
-    if (score == GF_AUTO_SCORE_BALANCED_ACCURACY) { /* mean recall of the classes that occur */
-        size_t present = 0;
-        for (c = 0; c < k; ++c) { size_t all = 0, right = 0; for (i = 0; i < n; ++i) if (d->targets[rows[i]] == (double)c) { const double *p = predictions+rows[i]*k; size_t j, best = 0; for (j = 1; j < k; ++j) if (p[j] > p[best]) best = j; ++all; right += best == c; } if (all) { sum += (double)right/(double)all; ++present; } }
-        return sum/(double)present;
+    if (score == GF_AUTO_SCORE_BALANCED_ACCURACY) { /* the mean of recall and specificity of every class */
+        for (c = 0; c < k; ++c) { size_t all = 0, hits = 0, alarms = 0; for (i = 0; i < n; ++i) { const double *p = predictions+rows[i]*k; size_t j, best = 0; int is = targets[rows[i]] == (double)c; for (j = 1; j < k; ++j) if (p[j] > p[best]) best = j; all += (size_t)is; hits += is && best == c; alarms += !is && best == c; }
+            sum += ((all ? (double)hits/(double)all : 0)+(all < n ? (double)(n-all-alarms)/(double)(n-all) : 0))/2; }
+        return sum/(double)k;
     }
     if (score == GF_AUTO_SCORE_MACRO_F1 || score == GF_AUTO_SCORE_MACRO_AUC) { size_t used = 0;
         for (c = 0; c < k; ++c) {
             size_t all = 0, hits = 0, chosen = 0, j; double area = 0, rank = 0;
-            for (i = 0; i < n; ++i) { const double *p = predictions+rows[i]*k; int is = d->targets[rows[i]] == (double)c; all += (size_t)is; if (score == GF_AUTO_SCORE_MACRO_AUC) { s->items[i].score = p[c]; s->items[i].positive = is; continue; } { size_t best = 0; for (j = 1; j < k; ++j) if (p[j] > p[best]) best = j; chosen += best == c; hits += best == c && is; } }
+            for (i = 0; i < n; ++i) { const double *p = predictions+rows[i]*k; int is = targets[rows[i]] == (double)c; all += (size_t)is; if (score == GF_AUTO_SCORE_MACRO_AUC) { items[i].score = p[c]; items[i].positive = is; continue; } { size_t best = 0; for (j = 1; j < k; ++j) if (p[j] > p[best]) best = j; chosen += best == c; hits += best == c && is; } }
             if (score == GF_AUTO_SCORE_MACRO_F1) { sum += all+chosen ? 2*(double)hits/(double)(all+chosen) : 0; ++used; continue; }
             if (!all || all == n) continue;
-            sort_items(s->items, n); for (i = 0; i < n; i = j) { size_t own = 0; for (j = i; j < n && s->items[j].score == s->items[i].score; ++j) own += s->items[j].positive != 0; rank += (double)own*((double)(i+j-1)/2+1); } /* ties share their rank */
-            area = (rank-(double)all*((double)all+1)/2)/((double)all*(double)(n-all)); sum += area; ++used; }
+            sort_items(items, n); for (i = 0; i < n; i = j) { size_t own = 0; for (j = i; j < n && items[j].score == items[i].score; ++j) own += items[j].positive != 0; rank += (double)own*((double)(i+j-1)/2+1); } /* ties share their rank */
+            area = (rank-(double)all*((double)all+1)/2)/((double)all*(double)(n-all)); if (area > 0) { sum += area; ++used; } }
         return used ? sum/(double)used : 0; }
-    for (i = 0; i < n; ++i) { const double *p = predictions+rows[i]*k; size_t j, best = 0, t = (size_t)d->targets[rows[i]]; if (score == GF_AUTO_SCORE_LOG_LOSS) { sum -= log(fmax(p[t], 1e-15)); continue; } if (score == GF_AUTO_SCORE_BRIER) { for (j = 0; j < k; ++j) { double e = p[j]-(j == t); sum += e*e; } continue; } for (j = 1; j < k; ++j) if (p[j] > p[best]) best = j; sum += best == t; }
+    for (i = 0; i < n; ++i) { const double *p = predictions+rows[i]*k; size_t j, best = 0, t = (size_t)targets[rows[i]]; if (score == GF_AUTO_SCORE_LOG_LOSS) { sum -= log(fmax(p[t], 1e-15)); continue; } if (score == GF_AUTO_SCORE_BRIER) { for (j = 0; j < k; ++j) { double e = p[j]-(j == t); sum += e*e; } continue; } for (j = 1; j < k; ++j) if (p[j] > p[best]) best = j; sum += best == t; }
     return sum/(double)n;
 }
+static double score_rows(const search *s, const double *predictions, const size_t *rows, size_t n, gf_auto_score score) { return gf_auto_score_rows(s->d->targets, s->d->classes, predictions, rows, n, score, s->items); }
 static void summarize(const double *v, size_t n, double *mean, double *sd) {
     size_t i; double m = 0, q = 0; for (i = 0; i < n; ++i) m += v[i]/(double)n; for (i = 0; i < n; ++i) q += (v[i]-m)*(v[i]-m);
     *mean = m; *sd = n > 1 ? sqrt(q/(double)(n-1)) : 0;
