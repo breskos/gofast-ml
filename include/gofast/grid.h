@@ -41,6 +41,10 @@ typedef struct {
 typedef struct {
     const double *inputs, *targets;   /* rows x features; class index or value */
     size_t rows, features, classes;   /* 0 classes for values */
+    /* Optional, one per row: how much it counts in training and for early
+     * stopping, relative to the others; 0 counts as 1. Scores count every row
+     * alike. */
+    const double *weights;
 } gf_grid_data;
 /* Trees here take the defaults of gbdt.h where settings are zero (depth 6, 20
  * rows per leaf). The settings loss, balanced, gaps_in_trees,
